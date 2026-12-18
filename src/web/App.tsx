@@ -65,7 +65,7 @@ export default function App() {
           {user.role === 'admin' && <NavBtn id="school" label="1. Sekolah" />}
           {user.role === 'admin' && <NavBtn id="admin" label="Tahun Ajaran / Import" />}
           <NavBtn id="classes" label="Kelas / Rombel" />
-          <NavBtn id="grades" label="Nilai & Cetak" />
+          {user.role !== 'admin' && <NavBtn id="grades" label="Nilai & Cetak" />}
           <hr />
           <div><button onClick={doLogout} style={{ width: '100%', textAlign: 'left', padding: 6 }}>Logout</button></div>
         </aside>
