@@ -339,7 +339,7 @@ app.post('/api/classes/:id/notes/generate', async (c) => {
   return c.json({ok:true, generated:count})
 })
 
-app.get('/print/rekap/:classId', async (c) => {
+app.get('/api/print/rekap/:classId', async (c) => {
   const semesterId = String(c.req.query('semesterId') || '')
   const db = getDb(c.env.DB); const classId = c.req.param('classId')
   const cls = (await db.select().from(classes).where(eq(classes.id,classId)).limit(1))[0]
@@ -365,7 +365,7 @@ app.get('/print/rekap/:classId', async (c) => {
   return c.html(html)
 })
 
-app.get('/print/rapor/:classId/:classStudentId', async (c) => {
+app.get('/api/print/rapor/:classId/:classStudentId', async (c) => {
   const semesterId = String(c.req.query('semesterId') || '')
   const db = getDb(c.env.DB); const classId=c.req.param('classId'); const csId=c.req.param('classStudentId')
   const cls=(await db.select().from(classes).where(eq(classes.id,classId)).limit(1))[0]
@@ -423,5 +423,6 @@ app.get('/print/rapor/:classId/:classStudentId', async (c) => {
   </body></html>`
   return c.html(html)
 })
+
 
 

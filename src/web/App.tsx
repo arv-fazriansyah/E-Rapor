@@ -191,7 +191,7 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
     <p>
       <label>Kelas <select value={selectedClass?.id||''} onChange={async e=>{const c=classes.find((x:any)=>x.id===e.target.value); if(c) await onLoadClass(c) }}><option value="">Pilih</option>{classes.map((c:any)=><option key={c.id} value={c.id}>{c.rombel}</option>)}</select></label>{' '}
       <label>Semester <select value={semesterId} onChange={async e=>{setSemesterId(e.target.value); if(selectedClass) await onLoadGrades(selectedClass.id, e.target.value)}}><option value="">Pilih</option>{sems.map((s:any)=>{const y=years.find((yy:any)=>yy.id===s.schoolYearId); return <option key={s.id} value={s.id}>{y?.label} - {s.name}</option>})}</select></label>
-      {' '}<button onClick={()=>{ if(selectedClass&&semesterId) window.open(`/print/rekap/${selectedClass.id}?semesterId=${encodeURIComponent(semesterId)}`,'_blank') }}>Cetak Rekap (Print View)</button>
+      {' '}<button onClick={()=>{ if(selectedClass&&semesterId) window.open(`/api/print/rekap/${selectedClass.id}?semesterId=${encodeURIComponent(semesterId)}`,'_blank') }}>Cetak Rekap (Print View)</button>
       {' '}<button onClick={async()=>{ if(!selectedClass) return alert('Pilih kelas'); const r:any=await api(`/api/classes/${selectedClass.id}/tps/seed`,{method:'POST'}); alert('TP dibuat: '+(r.created??0)) }}>Seed TP</button>
       {' '}<button onClick={async()=>{ if(!selectedClass||!semesterId) return alert('Pilih kelas & semester'); const r:any=await api(`/api/classes/${selectedClass.id}/notes/generate`,{method:'POST',body:JSON.stringify({semesterId})}); alert('Catatan dibuat: '+(r.generated??0)) }}>Generate Catatan</button>
     </p>
@@ -202,11 +202,12 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
         <td>{i+1}</td><td>{r.name}</td>
         {r.scores.map((sc:any)=><td key={sc.classSubjectId}><input style={{width:50}} defaultValue={sc.score??''} onBlur={e=>onSave({classStudentId:r.classStudentId,classSubjectId:sc.classSubjectId,semesterId,score:e.target.value})} /></td>)}
         <td>{r.total}</td><td>{r.rank}</td>
-        <td><button onClick={()=>window.open(`/print/rapor/${selectedClass.id}/${r.classStudentId}?semesterId=${encodeURIComponent(semesterId)}`,'_blank')}>Print</button></td>
+        <td><button onClick={()=>window.open(`/api/print/rapor/${selectedClass.id}/${r.classStudentId}?semesterId=${encodeURIComponent(semesterId)}`,'_blank')}>Print</button></td>
       </tr>)}</tbody>
     </table>}
   </div>
 }
+
 
 
 
