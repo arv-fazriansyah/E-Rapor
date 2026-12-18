@@ -1,11 +1,225 @@
 /// <reference types="@cloudflare/workers-types" />
 import { Hono } from 'hono'
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
+import { and, eq, inArray } from 'drizzle-orm'
+import { getDb, users, schools, sessions, schoolYears, semesters, classes, classTeachers, students, classStudents, subjects, classSubjects, grades } from '../db'
+import { hashPassword, verifyPassword, newId } from '../lib/auth'
+import { parseDapodik } from '../lib/dapodik'
+import { calcTotalRank } from '../lib/grade'
 
-export type Env = {
-  DB: D1Database
-  LICENSE_CODES?: string
+export type Env = { DB: D1Database; LICENSE_CODES?: string }
+type AppUser = { id: string; schoolId: string; role: 'admin' | 'teacher'; name: string; email: string }
+type Vars = { user: AppUser | null }
+
+export const app = new Hono<{ Bindings: Env; Variables: Vars }>()
+
+app.use('*', async (c, next) => {
+  const sid = getCookie(c, 'sid')
+  if (!sid) { c.set('user', null); return next() }
+  const db = getDb(c.env.DB)
+  const rows = await db.select().from(sessions).where(eq(sessions.id, sid)).limit(1)
+  const sess = rows[0]
+  if (!sess || new Date(sess.expiresAt) < new Date()) { c.set('user', null); return next() }
+  const urows = await db.select().from(users).where(eq(users.id, sess.userId)).limit(1)
+  const u = urows[0]
+  c.set('user', u ? { id: u.id, schoolId: u.schoolId, role: u.role as any, name: u.name, email: u.email } : null)
+  await next()
+})
+
+const needUser = (c: any): AppUser => {
+  const u = c.get('user') as AppUser | null
+  if (!u) throw new Response('Unauthorized', { status: 401 })
+  return u
 }
-
-export const app = new Hono<{ Bindings: Env }>()
+const needAdmin = (c: any) => { const u = needUser(c); if (u.role !== 'admin') throw new Response('Forbidden', { status: 403 }); return u }
+const phaseOf = (grade: string) => ({ I:'A', II:'A', III:'B', IV:'B', V:'C', VI:'C' } as any)[grade] || 'C'
 
 app.get('/api/health', (c) => c.json({ ok: true }))
+app.get('/api/me', async (c) => {
+  const user = c.get('user')
+  if (!user) return c.json({ user: null }, 401)
+  const db = getDb(c.env.DB)
+  const school = (await db.select().from(schools).where(eq(schools.id, user.schoolId)).limit(1))[0]
+  return c.json({ user, school })
+})
+
+app.post('/api/auth/register-admin', async (c) => {
+  const body = await c.req.json<any>()
+  const codes = (c.env.LICENSE_CODES || 'RAPOR-DEMO-2026').split(',').map((s:string)=>s.trim()).filter(Boolean)
+  if (!codes.includes(body.licenseCode)) return c.json({ error: 'Kode lisensi tidak valid' }, 400)
+  const db = getDb(c.env.DB)
+  const exists = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
+  if (exists[0]) return c.json({ error: 'Email sudah terdaftar' }, 400)
+  const now = new Date().toISOString(); const schoolId=newId(); const userId=newId(); const sessionId=newId()
+  await db.insert(schools).values({ id: schoolId, name: body.schoolName || 'Sekolah', licenseCode: body.licenseCode, status: 'active', createdAt: now })
+  await db.insert(users).values({ id: userId, schoolId, role: 'admin', name: body.name, email: body.email, passwordHash: await hashPassword(body.password), nip: body.nip || null, createdAt: now })
+  await db.insert(sessions).values({ id: sessionId, userId, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
+  setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
+  return c.json({ ok: true })
+})
+app.post('/api/auth/register-teacher', async (c) => {
+  const body = await c.req.json<any>()
+  const db = getDb(c.env.DB)
+  const school = (await db.select().from(schools).where(eq(schools.id, body.schoolId)).limit(1))[0]
+  if (!school) return c.json({ error: 'Sekolah tidak ditemukan' }, 400)
+  const exists = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
+  if (exists[0]) return c.json({ error: 'Email sudah terdaftar' }, 400)
+  const now = new Date().toISOString(); const userId=newId(); const sessionId=newId()
+  await db.insert(users).values({ id:userId, schoolId:school.id, role:'teacher', name:body.name, email:body.email, passwordHash: await hashPassword(body.password), nip: body.nip||null, createdAt: now })
+  await db.insert(sessions).values({ id: sessionId, userId, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
+  setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
+  return c.json({ ok:true })
+})
+app.post('/api/auth/login', async (c) => {
+  const body = await c.req.json<any>()
+  const db = getDb(c.env.DB)
+  const rows = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
+  const u = rows[0]
+  if (!u || !(await verifyPassword(body.password, u.passwordHash))) return c.json({ error: 'Email/password salah' }, 401)
+  const sessionId = newId()
+  await db.insert(sessions).values({ id: sessionId, userId: u.id, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
+  setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
+  return c.json({ ok: true })
+})
+app.post('/api/auth/logout', async (c) => {
+  const sid = getCookie(c,'sid'); if (sid) { const db=getDb(c.env.DB); await db.delete(sessions).where(eq(sessions.id,sid)) }
+  deleteCookie(c,'sid',{path:'/'}); return c.json({ok:true})
+})
+
+app.put('/api/school', async (c) => {
+  const u = needAdmin(c); const body = await c.req.json<any>(); const db=getDb(c.env.DB)
+  await db.update(schools).set({ name:body.name, npsn:body.npsn, email:body.email, address:body.address, village:body.village, district:body.district, regency:body.regency, principalName:body.principalName, principalNip:body.principalNip }).where(eq(schools.id, u.schoolId))
+  return c.json({ok:true})
+})
+
+app.post('/api/school-years', async (c) => {
+  const u=needAdmin(c); const body=await c.req.json<any>(); const db=getDb(c.env.DB); const id=newId()
+  await db.insert(schoolYears).values({ id, schoolId:u.schoolId, label:body.label, active:true })
+  for (const name of ['Ganjil','Genap'] as const) await db.insert(semesters).values({ id:newId(), schoolYearId:id, name, reportDate: body[`${name.toLowerCase()}ReportDate`] || null })
+  return c.json({ok:true,id})
+})
+app.get('/api/school-years', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB)
+  const years = await db.select().from(schoolYears).where(eq(schoolYears.schoolId,u.schoolId))
+  const sems = years.length ? await db.select().from(semesters).where(inArray(semesters.schoolYearId, years.map(y=>y.id))) : []
+  return c.json({years, semesters:sems})
+})
+
+app.post('/api/import/students', async (c) => {
+  const u=needAdmin(c); const db=getDb(c.env.DB)
+  const form = await c.req.formData()
+  const file = form.get('file') as File | null
+  const schoolYearId = String(form.get('schoolYearId')||'')
+  if (!file || !schoolYearId) return c.json({error:'File dan tahun ajaran wajib'},400)
+  const buf = await file.arrayBuffer()
+  let parsed; try { parsed = parseDapodik(buf) } catch(e:any) { return c.json({error: e.message||'Format tidak dikenal'},400) }
+  // ensure school year belongs to school
+  const sy = (await db.select().from(schoolYears).where(and(eq(schoolYears.id,schoolYearId), eq(schoolYears.schoolId,u.schoolId))).limit(1))[0]
+  if (!sy) return c.json({error:'Tahun ajaran tidak ditemukan'},400)
+  // create classes per rombel
+  const rombelMap = new Map<string,string>()
+  for (const r of parsed.rombels) {
+    const existing = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId), eq(classes.rombel,r))).limit(1))[0]
+    if (existing) { rombelMap.set(r, existing.id); continue }
+    const gradeLevel = (r.match(/Kelas\s+(\d+|I|II|III|IV|V|VI)/i)?.[1] || 'V').toUpperCase()
+    const gradeRoman = ({'1':'I','2':'II','3':'III','4':'IV','5':'V','6':'VI'} as any)[gradeLevel] || gradeLevel
+    const id=newId(); rombelMap.set(r,id)
+    await db.insert(classes).values({ id, schoolId:u.schoolId, schoolYearId, rombel:r, gradeLevel:gradeRoman, phase:phaseOf(gradeRoman), token: Math.random().toString(36).slice(2,8).toUpperCase() })
+  }
+  let count=0
+  for (const row of parsed.rows) {
+    const id=newId()
+    await db.insert(students).values({ id, schoolId:u.schoolId, schoolYearId, nis:row.nis, nisn:row.nisn, name:row.name, gender:row.jk, birthPlace:row.birthPlace, birthDate:row.birthDate, religion:row.religion, address:row.address, rt:row.rt, rw:row.rw, hamlet:row.hamlet, village:row.village, district:row.district, fatherName:row.fatherName, motherName:row.motherName, fatherJob:row.fatherJob, motherJob:row.motherJob, rombelSource:row.rombel })
+    const classId = rombelMap.get(row.rombel)
+    if (classId) await db.insert(classStudents).values({ id:newId(), classId, studentId:id, absentS:0, absentI:0, absentA:0 })
+    count++
+  }
+  return c.json({ ok:true, imported:count, rombels:parsed.rombels })
+})
+
+app.get('/api/classes', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB)
+  let cls
+  if (u.role==='admin') cls = await db.select().from(classes).where(eq(classes.schoolId,u.schoolId))
+  else {
+    const mine = await db.select().from(classTeachers).where(eq(classTeachers.userId,u.id))
+    const ids = mine.map(m=>m.classId); cls = ids.length ? await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), inArray(classes.id, ids))) : []
+  }
+  return c.json({ classes: cls })
+})
+app.post('/api/classes/:id/claim', async (c) => {
+  const u=needUser(c); const body=await c.req.json<any>(); const db=getDb(c.env.DB)
+  const cls = (await db.select().from(classes).where(and(eq(classes.id,c.req.param('id')), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if (!cls) return c.json({error:'Kelas tidak ditemukan'},404)
+  if (String(body.token||'').toUpperCase() !== cls.token.toUpperCase()) return c.json({error:'Token salah'},400)
+  const exists = (await db.select().from(classTeachers).where(and(eq(classTeachers.classId,cls.id), eq(classTeachers.userId,u.id))).limit(1))[0]
+  if (!exists) await db.insert(classTeachers).values({ id:newId(), classId:cls.id, userId:u.id, isHomeroom:true })
+  return c.json({ok:true})
+})
+
+app.get('/api/classes/:id/students', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const rows = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  return c.json({ class: cls, students: rows.map(r=>({ ...r.s, classStudentId:r.cs.id, absentS:r.cs.absentS, absentI:r.cs.absentI, absentA:r.cs.absentA })) })
+})
+
+app.get('/api/classes/:id/subjects', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const rows = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  return c.json({ subjects: rows.map(r=>({ ...r.s, classSubjectId:r.cs.id, kkm:r.cs.kkm, active:r.cs.active, sortOrder:r.cs.sortOrder })) })
+})
+
+app.post('/api/classes/:id/subjects/setup', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const body=await c.req.json<any>(); const kkm = Number(body.kkm||60)
+  const defaults = ['PAIBP','PKn','B. IND','MTK','IPAS','PJOK','B. ING','SENI RUPA','KKA','B. SUN','PLH']
+  const existing = await db.select().from(classSubjects).where(eq(classSubjects.classId,classId))
+  if (existing.length===0) {
+    for (let i=0;i<defaults.length;i++){
+      const name=defaults[i]; const sid=newId();
+      await db.insert(subjects).values({ id:sid, schoolId:u.schoolId, name, sortOrder:i })
+      await db.insert(classSubjects).values({ id:newId(), classId, subjectId:sid, kkm, active:true, sortOrder:i })
+    }
+  } else {
+    for (const row of existing) await db.update(classSubjects).set({ kkm }).where(eq(classSubjects.id,row.id))
+  }
+  return c.json({ok:true})
+})
+
+app.get('/api/classes/:id/grades', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const semesterId=String(c.req.query('semesterId')||'')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
+  const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const rows = studs.map(r=>{
+    const scores = subs.map(sub=>({ classSubjectId: sub.cs.id, subjectName: sub.s.name, kkm: sub.cs.kkm, score: (gradeMap.get(`${r.cs.id}:${sub.cs.id}`) ?? null) as number|null }))
+    const total = scores.reduce((a,b)=>a+(b.score??0),0)
+    return { classStudentId:r.cs.id, studentId:r.s.id, name:r.s.name, nisn:r.s.nisn, scores, total }
+  })
+  // rank
+  const rank = calcTotalRank(rows.map(r=>({studentId:r.classStudentId, scores:r.scores.map(s=>s.score)})))
+  const withRank = rows.map(r=>({ ...r, rank: rank.get(r.classStudentId)?.rank ?? null }))
+  return c.json({ class:cls, subjects: subs.map(s=>({classSubjectId:s.cs.id,name:s.s.name,kkm:s.cs.kkm,active:s.cs.active})), students: withRank })
+})
+
+app.put('/api/grades', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const body=await c.req.json<any>()
+  // basic ownership through classStudent -> class -> school
+  const cs = (await db.select().from(classStudents).where(eq(classStudents.id, body.classStudentId)).limit(1))[0]
+  if(!cs) return c.json({error:'Not found'},404)
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,cs.classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Forbidden'},403)
+  const existing = (await db.select().from(grades).where(and(eq(grades.classStudentId,body.classStudentId), eq(grades.classSubjectId,body.classSubjectId), eq(grades.semesterId,body.semesterId))).limit(1))[0]
+  if (existing) await db.update(grades).set({ score: body.score===''?null:Number(body.score) }).where(eq(grades.id, existing.id))
+  else await db.insert(grades).values({ id:newId(), classStudentId:body.classStudentId, classSubjectId:body.classSubjectId, semesterId:body.semesterId, score: body.score===''?null:Number(body.score) })
+  return c.json({ok:true})
+})
