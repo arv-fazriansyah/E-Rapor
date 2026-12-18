@@ -117,6 +117,32 @@ app.get('/api/school-years', async (c) => {
   return c.json({years, semesters:sems})
 })
 
+app.delete('/api/school-years/:id', async (c) => {
+  const u=needAdmin(c); const db=getDb(c.env.DB); const id=c.req.param('id')
+  const sy=(await db.select().from(schoolYears).where(and(eq(schoolYears.id,id), eq(schoolYears.schoolId,u.schoolId))).limit(1))[0]
+  if(!sy) return c.json({error:'Tahun ajaran tidak ditemukan'},404)
+  const cls = await db.select().from(classes).where(and(eq(classes.schoolYearId,id), eq(classes.schoolId,u.schoolId)))
+  const classIds = cls.map(x=>x.id)
+  const sems = await db.select().from(semesters).where(eq(semesters.schoolYearId,id))
+  const semIds = sems.map(x=>x.id)
+  if (classIds.length) {
+    const csRows = await db.select().from(classStudents).where(inArray(classStudents.classId, classIds))
+    const csIds = csRows.map(x=>x.id)
+    const subRows = await db.select().from(classSubjects).where(inArray(classSubjects.classId, classIds))
+    const subIds = subRows.map(x=>x.id)
+    if (csIds.length && semIds.length) await db.delete(reportNotes).where(inArray(reportNotes.classStudentId, csIds))
+    if (csIds.length && subIds.length && semIds.length) await db.delete(grades).where(inArray(grades.classStudentId, csIds))
+    if (classIds.length) await db.delete(classTps).where(inArray(classTps.classId, classIds))
+    if (classIds.length) await db.delete(classSubjects).where(inArray(classSubjects.classId, classIds))
+    if (classIds.length) await db.delete(classTeachers).where(inArray(classTeachers.classId, classIds))
+    if (classIds.length) await db.delete(classStudents).where(inArray(classStudents.classId, classIds))
+    await db.delete(classes).where(inArray(classes.id, classIds))
+  }
+  if (semIds.length) await db.delete(semesters).where(inArray(semesters.id, semIds))
+  await db.delete(schoolYears).where(eq(schoolYears.id,id))
+  return c.json({ok:true})
+})
+
 app.post('/api/import/students', async (c) => {
   const u=needAdmin(c); const db=getDb(c.env.DB)
   const form = await c.req.formData()

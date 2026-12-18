@@ -187,8 +187,13 @@ function AdminPanel({ years, sems, onDone }: any) {
 
     <h3>Daftar Tahun Ajaran</h3>
     <table>
-      <thead><tr><th>Tahun Ajaran</th><th>Semester</th><th>ID</th></tr></thead>
-      <tbody>{years.map((y:any)=><tr key={y.id}><td>{y.label}</td><td>{sems.filter((s:any)=>s.schoolYearId===y.id).map((s:any)=>`${s.name}${s.reportDate?` (${s.reportDate})`:''}`).join(', ')}</td><td><code>{y.id}</code></td></tr>)}</tbody>
+      <thead><tr><th>Tahun Ajaran</th><th>Semester</th><th>ID</th><th>Aksi</th></tr></thead>
+      <tbody>{years.map((y:any)=><tr key={y.id}>
+        <td>{y.label}</td>
+        <td>{sems.filter((s:any)=>s.schoolYearId===y.id).map((s:any)=>`${s.name}${s.reportDate?` (${s.reportDate})`:''}`).join(', ')}</td>
+        <td><code>{y.id}</code></td>
+        <td><button onClick={async()=>{ if(!confirm(`Hapus tahun ajaran ${y.label}? Data kelas/siswa/nilai di tahun ini ikut terhapus.`)) return; try { await api(`/api/school-years/${y.id}`,{method:'DELETE'}); setMsg('Tahun ajaran dihapus'); onDone() } catch(err:any){ setMsg(err.message) } }}>Hapus</button></td>
+      </tr>)}</tbody>
     </table>
   </div>
 }
