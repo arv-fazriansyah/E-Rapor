@@ -100,7 +100,7 @@ export function parseDapodik(buffer: ArrayBuffer): DapodikParseResult {
     const joined = row.filter(Boolean).join(' ')
     const v = cell((aoa[i] || [])[0])
     if (!schoolName && v && /SD|SMP|SMA|MI|MTS|MA/i.test(v)) { schoolName = v }
-    const m = joined.match(/Tanggal Unduhs*:s*(d{4}-d{2}-d{2})/)
+    const m = joined.match(/Tanggal\s*Unduh\s*:\s*(\d{4}-\d{2}-\d{2})/)
     if (m) downloadedAt = m[1]
   }
 
