@@ -5,7 +5,7 @@ import { and, eq, inArray } from 'drizzle-orm'
 import { getDb, users, schools, sessions, schoolYears, semesters, classes, classTeachers, students, classStudents, subjects, classSubjects, grades } from '../db'
 import { hashPassword, verifyPassword, newId } from '../lib/auth'
 import { parseDapodik } from '../lib/dapodik'
-import { calcTotalRank } from '../lib/grade'
+import { buildDescription, calcTotalRank } from '../lib/grade'
 
 export type Env = { DB: D1Database; LICENSE_CODES?: string }
 type AppUser = { id: string; schoolId: string; role: 'admin' | 'teacher'; name: string; email: string }
@@ -222,4 +222,82 @@ app.put('/api/grades', async (c) => {
   if (existing) await db.update(grades).set({ score: body.score===''?null:Number(body.score) }).where(eq(grades.id, existing.id))
   else await db.insert(grades).values({ id:newId(), classStudentId:body.classStudentId, classSubjectId:body.classSubjectId, semesterId:body.semesterId, score: body.score===''?null:Number(body.score) })
   return c.json({ok:true})
+})
+app.get('/print/rekap/:classId', async (c) => {
+  const semesterId = String(c.req.query('semesterId') || '')
+  const db = getDb(c.env.DB); const classId = c.req.param('classId')
+  const cls = (await db.select().from(classes).where(eq(classes.id,classId)).limit(1))[0]
+  if(!cls) return c.text('Not found',404)
+  const school = (await db.select().from(schools).where(eq(schools.id, cls.schoolId)).limit(1))[0]
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
+  const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const rows = studs.map(r=>{
+    const scores=subs.map(sub=> (gradeMap.get(`${r.cs.id}:${sub.cs.id}`) ?? null) as number|null)
+    return { name:r.s.name, scores, total:scores.reduce<number>((a,b)=>a+(b??0),0), id:r.cs.id }
+  })
+  const ranked = calcTotalRank(rows.map(r=>({studentId:r.id,scores:r.scores})))
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Rekap Nilai</title>
+  <style>body{font-family:Arial,sans-serif;padding:16px} table{border-collapse:collapse;width:100%;font-size:12px} th,td{border:1px solid #000;padding:4px} h2,h3,p{margin:4px 0} @media print{button{display:none} @page{size:A4 landscape;margin:10mm}}</style></head><body>
+  <button onclick="window.print()">Print / Save PDF</button>
+  <h2>Rekap Nilai - ${school?.name||''}</h2>
+  <p>Kelas/Rombel: ${cls.rombel} (${cls.gradeLevel})</p>
+  <table><thead><tr><th>No</th><th>Nama</th>${subs.map(s=>`<th>${s.s.name}</th>`).join('')}<th>Jumlah</th><th>Rank</th></tr></thead>
+  <tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.name}</td>${r.scores.map(s=>`<td>${s??''}</td>`).join('')}<td>${r.total}</td><td>${ranked.get(r.id)?.rank??''}</td></tr>`).join('')}</tbody></table>
+  </body></html>`
+  return c.html(html)
+})
+
+app.get('/print/rapor/:classId/:classStudentId', async (c) => {
+  const semesterId = String(c.req.query('semesterId') || '')
+  const db = getDb(c.env.DB); const classId=c.req.param('classId'); const csId=c.req.param('classStudentId')
+  const cls=(await db.select().from(classes).where(eq(classes.id,classId)).limit(1))[0]
+  if(!cls) return c.text('Not found',404)
+  const school=(await db.select().from(schools).where(eq(schools.id,cls.schoolId)).limit(1))[0]
+  const sy=(await db.select().from(schoolYears).where(eq(schoolYears.id,cls.schoolYearId)).limit(1))[0]
+  const sem = semesterId ? (await db.select().from(semesters).where(eq(semesters.id,semesterId)).limit(1))[0] : null
+  const row = (await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.id,csId))).limit(1))[0]
+  if(!row) return c.text('Not found',404)
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
+  const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const scoreRows = subs.map((sub,i)=>{
+    const score=(gradeMap.get(`${row.cs.id}:${sub.cs.id}`) ?? null) as number|null
+    const desc = buildDescription(score, sub.cs.kkm, { high: sub.s.name, low: sub.s.name })
+    return { no:i+1, name:sub.s.name, score, desc }
+  })
+  const isGenap = sem?.name === 'Genap'
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Rapor - ${row.s.name}</title>
+  <style>body{font-family:Arial,sans-serif;padding:16px;color:#000} table{border-collapse:collapse;width:100%;font-size:12px} th,td{border:1px solid #000;padding:4px;vertical-align:top} h2,h3,p{margin:4px 0} .header{margin-bottom:10px} .small{font-size:12px} @media print{button{display:none} @page{size:A4 portrait;margin:12mm}} </style></head><body>
+  <button onclick="window.print()">Print / Save PDF</button>
+  <h2 style="text-align:center">LAPORAN HASIL BELAJAR (RAPOR)</h2>
+  <table style="border:none;margin-bottom:8px"><tr><td style="border:none;width:60%">
+  <div class="small">Nama Peserta Didik: <b>${row.s.name}</b></div>
+  <div class="small">NISN / NIS: ${row.s.nisn||'-'} / ${row.s.nis||'-'}</div>
+  <div class="small">Nama Sekolah: ${school?.name||''}</div>
+  <div class="small">Alamat Sekolah: ${school?.address||''}</div>
+  </td><td style="border:none">
+  <div class="small">Kelas: ${cls.gradeLevel}</div>
+  <div class="small">Fase: ${cls.phase}</div>
+  <div class="small">Semester: ${sem?.name||''}</div>
+  <div class="small">Tahun Pelajaran: ${sy?.label||''}</div>
+  </td></tr></table>
+  <table><thead><tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead>
+  <tbody>${scoreRows.map(r=>`<tr><td>${r.no}</td><td>${r.name}</td><td style="text-align:center">${r.score??''}</td><td>${r.desc}</td></tr>`).join('')}</tbody></table>
+  <br/>
+  <table><tr><th style="width:30%">Kokurikuler</th><td>-</td></tr></table>
+  <br/>
+  <table><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody><tr><td>1</td><td>-</td><td>-</td></tr></tbody></table>
+  <br/>
+  <table><tr><td style="width:60%"><b>Catatan Wali Kelas</b><br/><br/></td><td><b>Tanggapan Orang Tua/Wali Murid</b><br/><br/></td></tr></table>
+  <br/>
+  <table><tr><td style="width:40%"><b>Ketidakhadiran</b><br/>Sakit: ${row.cs.absentS} hari<br/>Izin: ${row.cs.absentI} hari<br/>Tanpa Keterangan: ${row.cs.absentA} hari</td>
+  <td>${isGenap?'<b>Keputusan:</b><br/>Berdasarkan pencapaian seluruh kompetensi peserta didik dinyatakan:<br/><br/>Naik / Tinggal kelas ...':' '}</td></tr></table>
+  <br/>
+  <table style="border:none"><tr><td style="border:none;width:50%">Orang Tua/Wali,<br/><br/><br/>____________________</td>
+  <td style="border:none"> ${school?.regency||''}, ${sem?.reportDate||''}<br/>Wali Kelas,<br/><br/><br/>____________________</td></tr>
+  <tr><td style="border:none"></td><td style="border:none"><br/>Mengetahui,<br/>Kepala Sekolah<br/><br/><br/><b>${school?.principalName||''}</b><br/>NIP. ${school?.principalNip||''}</td></tr></table>
+  </body></html>`
+  return c.html(html)
 })

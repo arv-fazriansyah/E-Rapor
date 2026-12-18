@@ -1,11 +1,212 @@
+﻿import { useEffect, useState } from 'react'
+
+type User = { id: string; schoolId: string; role: 'admin' | 'teacher'; name: string; email: string }
+const api = async (path: string, opts: RequestInit = {}) => {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, credentials: 'include', ...opts })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error((data as any).error || 'Error')
+  return data
+}
+
 export default function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [school, setSchool] = useState<any>(null)
+  const [page, setPage] = useState('home')
+  const [msg, setMsg] = useState('')
+  const [years, setYears] = useState<any[]>([])
+  const [sems, setSems] = useState<any[]>([])
+  const [classes, setClasses] = useState<any[]>([])
+  const [selectedClass, setSelectedClass] = useState<any>(null)
+  const [students, setStudents] = useState<any[]>([])
+  const [subjects, setSubjects] = useState<any[]>([])
+  const [gradeRows, setGradeRows] = useState<any[]>([])
+  const [semesterId, setSemesterId] = useState('')
+
+  async function refresh() {
+    try {
+      const me: any = await api('/api/me')
+      setUser(me.user); setSchool(me.school)
+      const y: any = await api('/api/school-years'); setYears(y.years||[]); setSems(y.semesters||[])
+      const c: any = await api('/api/classes'); setClasses(c.classes||[])
+    } catch { setUser(null) }
+  }
+  useEffect(() => { refresh() }, [])
+
+  async function loadClass(cls: any) {
+    setSelectedClass(cls)
+    const st: any = await api(`/api/classes/${cls.id}/students`)
+    setStudents(st.students || [])
+    const sub: any = await api(`/api/classes/${cls.id}/subjects`)
+    setSubjects(sub.subjects || [])
+  }
+  async function loadGrades(clsId: string, semId: string) {
+    if (!clsId || !semId) return
+    const g: any = await api(`/api/classes/${clsId}/grades?semesterId=${encodeURIComponent(semId)}`)
+    setGradeRows(g.students || []); setSubjects(g.subjects || [])
+  }
+
+  async function doLogout() { await api('/api/auth/logout', { method: 'POST' }); setUser(null); setPage('home') }
+
+  if (!user) return <Auth onDone={refresh} />
+
   return (
-    <main>
-      <h1>Rapor Web</h1>
-      <p>Aplikasi rapor sekolah (v1).</p>
+    <main style={{ fontFamily: 'sans-serif', padding: 16, maxWidth: 1200, margin: '0 auto' }}>
+      <h1>Rapor Web (v1)</h1>
+      <p>Login: <b>{user.name}</b> ({user.role}) â€” Sekolah: {school?.name || '-'} {school?.npsn ? `(NPSN ${school.npsn})` : ''}</p>
       <p>
-        <a href="/api/health">Cek API health</a>
+        <button onClick={() => setPage('home')}>Home</button>{' '}
+        {user.role === 'admin' && <><button onClick={() => setPage('school')}>1. Sekolah</button>{' '}<button onClick={() => setPage('admin')}>Admin/Tahun Ajaran/Import</button>{' '}</>}
+        <button onClick={() => setPage('classes')}>Kelas</button>{' '}
+        <button onClick={() => setPage('grades')}>Nilai</button>{' '}
+        <button onClick={doLogout}>Logout</button>
       </p>
+      {msg && <p><b>{msg}</b></p>}
+
+      {page === 'home' && <div>
+        <h2>Alur</h2>
+        <ol>
+          <li>Admin: isi identitas sekolah</li>
+          <li>Admin: buat tahun ajaran, upload Dapodik (rombel otomatis)</li>
+          <li>Guru: daftar/login, klaim kelas pakai token</li>
+          <li>Guru: setup mapel + KKM, input nilai</li>
+          <li>Cetak print view (rapor/rekap)</li>
+        </ol>
+        <p>Status: {years.length} tahun ajaran, {classes.length} kelas.</p>
+      </div>}
+
+      {page === 'school' && user.role === 'admin' && <SchoolForm school={school} onSaved={async()=>{setMsg('Tersimpan'); await refresh()}} />}
+      {page === 'admin' && user.role === 'admin' && <AdminPanel years={years} sems={sems} onDone={async()=>{setMsg('OK'); await refresh()}} />}
+      {page === 'classes' && <ClassesPage user={user} classes={classes} years={years} sems={sems} onPick={async (c:any)=>{await loadClass(c); setPage('classDetail')}} onRefresh={refresh} />}
+      {page === 'classDetail' && selectedClass && <ClassDetail cls={selectedClass} students={students} subjects={subjects} sems={sems} years={years} onSetup={async()=>{await api(`/api/classes/${selectedClass.id}/subjects/setup`,{method:'POST',body:JSON.stringify({kkm:60})}); await loadClass(selectedClass); setMsg('Mapel default dibuat')}} onReload={()=>loadClass(selectedClass)} />}
+      {page === 'grades' && <GradesPage classes={classes} sems={sems} years={years} semesterId={semesterId} setSemesterId={setSemesterId} selectedClass={selectedClass} setSelectedClass={setSelectedClass} subjects={subjects} gradeRows={gradeRows} onLoadClass={async (c:any)=>{setSelectedClass(c); await loadClass(c); if(semesterId) await loadGrades(c.id, semesterId)}} onLoadGrades={loadGrades} onSave={async (p:any)=>{await api('/api/grades',{method:'PUT',body:JSON.stringify(p)}); if(selectedClass&&semesterId) await loadGrades(selectedClass.id, semesterId)}} />}
     </main>
   )
 }
+
+function Auth({ onDone }: { onDone: () => void }) {
+  const [mode, setMode] = useState<'login'|'register'|'registerTeacher'>('login')
+  const [f, setF] = useState<any>({})
+  const [err, setErr] = useState('')
+  const set = (k:string,v:string)=>setF((s:any)=>({...s,[k]:v}))
+  async function submit(e:any){ e.preventDefault(); setErr(''); try {
+    if(mode==='login') await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:f.email,password:f.password})})
+    else if(mode==='register') await api('/api/auth/register-admin',{method:'POST',body:JSON.stringify({name:f.name,email:f.email,password:f.password,licenseCode:f.licenseCode,schoolName:f.schoolName})})
+    else await api('/api/auth/register-teacher',{method:'POST',body:JSON.stringify({schoolId:f.schoolId,name:f.name,email:f.email,password:f.password})})
+    onDone()
+  } catch(e:any){ setErr(e.message) } }
+  return <main style={{fontFamily:'sans-serif',padding:16,maxWidth:480,margin:'40px auto'}}>
+    <h1>Rapor Web</h1>
+    <p>
+      <button onClick={()=>setMode('login')}>Login</button>{' '}
+      <button onClick={()=>setMode('register')}>Daftar Admin Sekolah</button>{' '}
+      <button onClick={()=>setMode('registerTeacher')}>Daftar Guru</button>
+    </p>
+    {err && <p style={{color:'red'}}>{err}</p>}
+    <form onSubmit={submit}>
+      {mode!=='login' && <p><label>Nama<br/><input value={f.name||''} onChange={e=>set('name',e.target.value)} required/></label></p>}
+      {mode==='register' && <p><label>Nama Sekolah<br/><input value={f.schoolName||''} onChange={e=>set('schoolName',e.target.value)}/></label></p>}
+      {mode==='register' && <p><label>Kode Lisensi<br/><input value={f.licenseCode||''} onChange={e=>set('licenseCode',e.target.value)} required/></label></p>}
+      {mode==='registerTeacher' && <p><label>ID Sekolah (dari admin)<br/><input value={f.schoolId||''} onChange={e=>set('schoolId',e.target.value)} required/></label></p>}
+      <p><label>Email<br/><input type="email" value={f.email||''} onChange={e=>set('email',e.target.value)} required/></label></p>
+      <p><label>Password<br/><input type="password" value={f.password||''} onChange={e=>set('password',e.target.value)} required/></label></p>
+      <button type="submit">{mode==='login'?'Login':'Daftar'}</button>
+    </form>
+    {mode==='register' && <p><small>Demo license: <code>RAPOR-DEMO-2026</code></small></p>}
+  </main>
+}
+
+function SchoolForm({ school, onSaved }: any) {
+  const [f,setF]=useState<any>(school||{})
+  useEffect(()=>setF(school||{}),[school])
+  const set=(k:string,v:string)=>setF((s:any)=>({...s,[k]:v}))
+  return <form onSubmit={async(e)=>{e.preventDefault(); await api('/api/school',{method:'PUT',body:JSON.stringify(f)}); onSaved()}}>
+    <h2>1. Identitas Sekolah</h2>
+    {['name','npsn','email','address','village','district','regency','principalName','principalNip'].map(k=>(
+      <p key={k}><label>{k}<br/><input value={f[k]||''} onChange={e=>set(k,e.target.value)} style={{width:'100%',maxWidth:500}}/></label></p>
+    ))}
+    <button type="submit">Simpan</button>
+  </form>
+}
+
+function AdminPanel({ years, sems, onDone }: any) {
+  const [label,setLabel]=useState('2026/2027')
+  const [yearId,setYearId]=useState('')
+  const [file,setFile]=useState<File|null>(null)
+  const [msg,setMsg]=useState('')
+  return <div>
+    <h2>Admin</h2>
+    <h3>Buat Tahun Ajaran</h3>
+    <form onSubmit={async(e)=>{e.preventDefault(); await api('/api/school-years',{method:'POST',body:JSON.stringify({label})}); setMsg('Tahun ajaran dibuat'); onDone()}}>
+      <label>Tahun Ajaran <input value={label} onChange={e=>setLabel(e.target.value)}/></label> <button type="submit">Buat</button>
+    </form>
+    <h3>Import Siswa Dapodik</h3>
+    <form onSubmit={async(e)=>{e.preventDefault(); if(!file||!yearId) return; const fd=new FormData(); fd.append('file',file); fd.append('schoolYearId',yearId); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); setMsg(data.error?data.error:`Import ${data.imported} siswa, rombel: ${(data.rombels||[]).join(', ')}`); onDone()}}>
+      <p><label>Tahun Ajaran <select value={yearId} onChange={e=>setYearId(e.target.value)}><option value="">Pilih</option>{years.map((y:any)=><option key={y.id} value={y.id}>{y.label}</option>)}</select></label></p>
+      <p><input type="file" accept=".xlsx,.xls" onChange={e=>setFile(e.target.files?.[0]||null)}/></p>
+      <button type="submit">Upload & Import</button>
+    </form>
+    {msg && <p>{msg}</p>}
+    <h3>Daftar Tahun Ajaran</h3>
+    <ul>{years.map((y:any)=><li key={y.id}>{y.label} (ID: {y.id}) â€” semester: {sems.filter((s:any)=>s.schoolYearId===y.id).map((s:any)=>`${s.name}${s.reportDate?` (${s.reportDate})`:''}`).join(', ')}</li>)}</ul>
+  </div>
+}
+
+function ClassesPage({ user, classes, onPick, onRefresh }: any) {
+  const [token,setToken]=useState(''); const [msg,setMsg]=useState('')
+  return <div>
+    <h2>Kelas</h2>
+    {user.role==='teacher' && <p><small>Untuk guru: minta token kelas dari admin, lalu klaim.</small></p>}
+    {msg && <p>{msg}</p>}
+    <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>
+      <thead><tr><th>Rombel</th><th>Kelas</th><th>Fase</th><th>Token</th><th>Aksi</th></tr></thead>
+      <tbody>{classes.map((c:any)=><tr key={c.id}>
+        <td>{c.rombel}</td><td>{c.gradeLevel}</td><td>{c.phase}</td><td>{user.role==='admin'?c.token:'(dari admin)'}</td>
+        <td>
+          <button onClick={()=>onPick(c)}>Buka</button>{' '}
+          {user.role==='teacher' && <span><input placeholder="token" value={token} onChange={e=>setToken(e.target.value)} style={{width:90}}/> <button onClick={async()=>{try{await api(`/api/classes/${c.id}/claim`,{method:'POST',body:JSON.stringify({token})}); setMsg('Kelas diklaim'); onRefresh()}catch(e:any){setMsg(e.message)}}}>Klaim</button></span>}
+        </td>
+      </tr>)}</tbody>
+    </table>
+  </div>
+}
+
+function ClassDetail({ cls, students, subjects, onSetup, onReload }: any) {
+  return <div>
+    <h2>Detail Kelas: {cls.rombel} (Kelas {cls.gradeLevel}, Fase {cls.phase})</h2>
+    <p>Token: <code>{cls.token}</code></p>
+    <p><button onClick={onSetup}>Setup Mapel Default (KKM 60)</button> <button onClick={onReload}>Refresh</button></p>
+    <h3>Mapel ({subjects.length})</h3>
+    <ul>{subjects.map((s:any)=><li key={s.classSubjectId||s.id}>{s.name} â€” KKM {s.kkm} â€” {s.active?'aktif':'nonaktif'}</li>)}</ul>
+    <h3>Siswa ({students.length})</h3>
+    <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>
+      <thead><tr><th>No</th><th>NIS</th><th>NISN</th><th>Nama</th><th>L/P</th><th>TTL</th></tr></thead>
+      <tbody>{students.map((s:any,i:number)=><tr key={s.id}><td>{i+1}</td><td>{s.nis}</td><td>{s.nisn}</td><td>{s.name}</td><td>{s.gender}</td><td>{s.birthPlace}, {s.birthDate}</td></tr>)}</tbody>
+    </table>
+  </div>
+}
+
+function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedClass, subjects, gradeRows, onLoadClass, onLoadGrades, onSave }: any) {
+  return <div>
+    <h2>Nilai</h2>
+    <p>
+      <label>Kelas <select value={selectedClass?.id||''} onChange={async e=>{const c=classes.find((x:any)=>x.id===e.target.value); if(c) await onLoadClass(c) }}><option value="">Pilih</option>{classes.map((c:any)=><option key={c.id} value={c.id}>{c.rombel}</option>)}</select></label>{' '}
+      <label>Semester <select value={semesterId} onChange={async e=>{setSemesterId(e.target.value); if(selectedClass) await onLoadGrades(selectedClass.id, e.target.value)}}><option value="">Pilih</option>{sems.map((s:any)=>{const y=years.find((yy:any)=>yy.id===s.schoolYearId); return <option key={s.id} value={s.id}>{y?.label} - {s.name}</option>})}</select></label>
+      {' '}<button onClick={()=>{ if(selectedClass&&semesterId) window.open(`/print/rekap/${selectedClass.id}?semesterId=${encodeURIComponent(semesterId)}`,'_blank') }}>Cetak Rekap (Print View)</button>
+    </p>
+    {selectedClass && semesterId && subjects.length===0 && <p>Mapel belum disetup. Buka detail kelas lalu klik "Setup Mapel Default".</p>}
+    {gradeRows.length>0 && <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>
+      <thead><tr><th>No</th><th>Nama</th>{subjects.map((s:any)=><th key={s.classSubjectId}>{s.name}</th>)}<th>Jumlah</th><th>Rank</th><th>Rapor</th></tr></thead>
+      <tbody>{gradeRows.map((r:any,i:number)=><tr key={r.classStudentId}>
+        <td>{i+1}</td><td>{r.name}</td>
+        {r.scores.map((sc:any)=><td key={sc.classSubjectId}><input style={{width:50}} defaultValue={sc.score??''} onBlur={e=>onSave({classStudentId:r.classStudentId,classSubjectId:sc.classSubjectId,semesterId,score:e.target.value})} /></td>)}
+        <td>{r.total}</td><td>{r.rank}</td>
+        <td><button onClick={()=>window.open(`/print/rapor/${selectedClass.id}/${r.classStudentId}?semesterId=${encodeURIComponent(semesterId)}`,'_blank')}>Print</button></td>
+      </tr>)}</tbody>
+    </table>}
+  </div>
+}
+
+
+
+
+
