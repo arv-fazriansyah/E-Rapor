@@ -94,7 +94,11 @@ app.put('/api/school', async (c) => {
 
 app.post('/api/school-years', async (c) => {
   const u=needAdmin(c); const body=await c.req.json<any>(); const db=getDb(c.env.DB); const id=newId()
-  await db.insert(schoolYears).values({ id, schoolId:u.schoolId, label:body.label, active:true })
+  const label = String(body.label || '').trim()
+  if (!label) return c.json({ error: 'Tahun ajaran wajib diisi' }, 400)
+  const exists = (await db.select().from(schoolYears).where(and(eq(schoolYears.schoolId, u.schoolId), eq(schoolYears.label, label))).limit(1))[0]
+  if (exists) return c.json({ error: 'Tahun ajaran sudah ada' }, 400)
+  await db.insert(schoolYears).values({ id, schoolId:u.schoolId, label, active:true })
   for (const name of ['Ganjil','Genap'] as const) await db.insert(semesters).values({ id:newId(), schoolYearId:id, name, reportDate: body[`${name.toLowerCase()}ReportDate`] || null })
   return c.json({ok:true,id})
 })
