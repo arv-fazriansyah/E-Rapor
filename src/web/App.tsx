@@ -27,7 +27,8 @@ export default function App() {
       const me: any = await api('/api/me')
       setUser(me.user); setSchool(me.school)
       const y: any = await api('/api/school-years'); setYears(y.years||[]); setSems(y.semesters||[])
-      const c: any = await api('/api/classes'); setClasses(c.classes||[])
+      const cls: any = await api('/api/classes'); setClasses(cls.classes||[])
+      setPage(p => (p==='home' && me.user?.role==='admin') ? 'school' : p)
     } catch { setUser(null) }
   }
   useEffect(() => { refresh() }, [])
@@ -61,9 +62,9 @@ export default function App() {
       <div style={{ display: 'flex', minHeight: 'calc(100vh - 48px)' }}>
         <aside style={{ width: 220, borderRight: '1px solid #ccc', padding: 12, boxSizing: 'border-box' }}>
           <div style={{ marginBottom: 8 }}><b>Menu</b></div>
-          <NavBtn id="home" label="Home" />
-          {user.role === 'admin' && <NavBtn id="school" label="1. Sekolah" />}
-          {user.role === 'admin' && <NavBtn id="admin" label="Tahun Ajaran / Import" />}
+          {user.role !== 'admin' && <NavBtn id="home" label="Home" />}
+          {user.role === 'admin' && <NavBtn id="school" label="Data Sekolah" />}
+          {user.role === 'admin' && <NavBtn id="admin" label="Data Siswa" />}
           <NavBtn id="classes" label="Kelas / Rombel" />
           {user.role !== 'admin' && <NavBtn id="grades" label="Nilai & Cetak" />}
           <hr />
