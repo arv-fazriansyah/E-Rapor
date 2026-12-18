@@ -117,6 +117,10 @@ app.get('/api/school-years', async (c) => {
   return c.json({years, semesters:sems})
 })
 
+async function deleteInChunks<T>(ids: string[], fn: (chunk: string[]) => Promise<T>) {
+  for (let i = 0; i < ids.length; i += 80) await fn(ids.slice(i, i + 80))
+}
+
 app.delete('/api/school-years/:id', async (c) => {
   const u=needAdmin(c); const db=getDb(c.env.DB); const id=c.req.param('id')
   const sy=(await db.select().from(schoolYears).where(and(eq(schoolYears.id,id), eq(schoolYears.schoolId,u.schoolId))).limit(1))[0]
@@ -128,17 +132,15 @@ app.delete('/api/school-years/:id', async (c) => {
   if (classIds.length) {
     const csRows = await db.select().from(classStudents).where(inArray(classStudents.classId, classIds))
     const csIds = csRows.map(x=>x.id)
-    const subRows = await db.select().from(classSubjects).where(inArray(classSubjects.classId, classIds))
-    const subIds = subRows.map(x=>x.id)
-    if (csIds.length && semIds.length) await db.delete(reportNotes).where(inArray(reportNotes.classStudentId, csIds))
-    if (csIds.length && subIds.length && semIds.length) await db.delete(grades).where(inArray(grades.classStudentId, csIds))
-    if (classIds.length) await db.delete(classTps).where(inArray(classTps.classId, classIds))
-    if (classIds.length) await db.delete(classSubjects).where(inArray(classSubjects.classId, classIds))
-    if (classIds.length) await db.delete(classTeachers).where(inArray(classTeachers.classId, classIds))
-    if (classIds.length) await db.delete(classStudents).where(inArray(classStudents.classId, classIds))
-    await db.delete(classes).where(inArray(classes.id, classIds))
+    await deleteInChunks(csIds, (chunk) => db.delete(reportNotes).where(inArray(reportNotes.classStudentId, chunk)))
+    await deleteInChunks(csIds, (chunk) => db.delete(grades).where(inArray(grades.classStudentId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(classTps).where(inArray(classTps.classId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(classSubjects).where(inArray(classSubjects.classId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(classTeachers).where(inArray(classTeachers.classId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(classStudents).where(inArray(classStudents.classId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(classes).where(inArray(classes.id, chunk)))
   }
-  if (semIds.length) await db.delete(semesters).where(inArray(semesters.id, semIds))
+  await deleteInChunks(semIds, (chunk) => db.delete(semesters).where(inArray(semesters.id, chunk)))
   await db.delete(schoolYears).where(eq(schoolYears.id,id))
   return c.json({ok:true})
 })
