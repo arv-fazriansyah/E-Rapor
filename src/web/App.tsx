@@ -165,7 +165,6 @@ function AdminPanel({ years, sems, onDone }: any) {
     <h2>Data Siswa</h2>
 
     <h3>Import Siswa (Dapodik)</h3>
-    <p><small>Tahun ajaran dibuat otomatis dari tanggal unduh di file Dapodik.</small></p>
     <form onSubmit={async(e)=>{e.preventDefault(); if(!file) return; try { const fd=new FormData(); fd.append('file',file); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); if(!res.ok) throw new Error(data.error||'Gagal import'); setMsg(`Import ${data.imported} siswa. Rombel: ${(data.rombels||[]).join(', ')}. Tahun ajaran: ${data.schoolYear||'otomatis'}.`); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'grid',gap:8,maxWidth:520}}>
       <label style={{margin:0}}>File Dapodik (.xlsx)<input type="file" accept=".xlsx,.xls" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
       <div><button type="submit">Upload &amp; Import</button></div>
