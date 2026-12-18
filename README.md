@@ -1,32 +1,25 @@
-# React + TypeScript + Vite
+# Rapor Web (v1)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Web app rapor sekolah (v1, UI polosan bawaan browser) — scaffold Cloudflare Pages + Functions (Hono) + D1.
 
-Currently, two official plugins are available:
+## Fitur v1
+- Auth admin/guru (email+password), lisensi via env `LICENSE_CODES` (default: `RAPOR-DEMO-2026`)
+- Admin: identitas sekolah, buat tahun ajaran, import Dapodik (`daftar_pd-*.xlsx`) → rombel+token kelas otomatis
+- Guru: klaim kelas pakai token, setup mapel default + KKM, input nilai
+- Auto: jumlah, rank, deskripsi capaian (draft dari TP/KKM), generate catatan wali kelas
+- Cetak (print view/PDF browser): Rekap Nilai, Rapor per siswa (A4)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+## Jalankan lokal (Windows/PowerShell)
+```powershell
+cd C:\Users\Fazriansyah\Project-AI\rapor-web
+npm install
+npm run db:migrate:local
+npm run build
+npx wrangler pages dev dist
 ```
+Buka URL yang ditampilkan (biasanya `http://127.0.0.1:8788`).
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Catatan
+- Jangan commit/deploy tanpa persetujuan. Target deploy: Cloudflare free tier (`*.pages.dev`).
+- Import Dapodik memakai header baris berisi `Nama` + `NIPD` + `Rombel Saat Ini`.
+- UI sengaja polosan (default browser) sesuai permintaan v1.

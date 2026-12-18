@@ -1,0 +1,26 @@
+export type TpSeed = { subjectName: string; phase: string; text: string; sortOrder: number }
+
+export const TP_SEED_FASE_C: TpSeed[] = [
+  { subjectName: 'PAIBP', phase: 'C', sortOrder: 1, text: 'membaca dan memahami ayat Al-Qur\'an dan hadis terkait pokok bahasan' },
+  { subjectName: 'PAIBP', phase: 'C', sortOrder: 2, text: 'mempraktikkan ibadah dan akhlak terpuji dalam kehidupan sehari-hari' },
+  { subjectName: 'PKn', phase: 'C', sortOrder: 1, text: 'memahami nilai-nilai Pancasila dan menerapkannya dalam kehidupan sehari-hari' },
+  { subjectName: 'PKn', phase: 'C', sortOrder: 2, text: 'menunjukkan sikap menghargai keberagaman dan aturan di lingkungan sekitar' },
+  { subjectName: 'B. IND', phase: 'C', sortOrder: 1, text: 'memahami dan menyajikan informasi dari teks bacaan dengan tepat' },
+  { subjectName: 'B. IND', phase: 'C', sortOrder: 2, text: 'menulis dan menyampaikan gagasan secara lisan/tulis dengan bahasa yang santun' },
+  { subjectName: 'MTK', phase: 'C', sortOrder: 1, text: 'memahami dan menerapkan konsep bilangan, operasi hitung, dan pecahan' },
+  { subjectName: 'MTK', phase: 'C', sortOrder: 2, text: 'menyelesaikan masalah matematika terkait pengukuran, geometri, dan data' },
+  { subjectName: 'IPAS', phase: 'C', sortOrder: 1, text: 'memahami konsep IPA/IPS dasar dan keterkaitannya dengan kehidupan' },
+  { subjectName: 'IPAS', phase: 'C', sortOrder: 2, text: 'melakukan pengamatan sederhana dan menyajikan hasilnya dengan runtut' },
+  { subjectName: 'PJOK', phase: 'C', sortOrder: 1, text: 'mempraktikkan gerak dasar dan aktivitas kebugaran jasmani' },
+  { subjectName: 'PJOK', phase: 'C', sortOrder: 2, text: 'menerapkan perilaku hidup sehat dan sportivitas' },
+  { subjectName: 'B. ING', phase: 'C', sortOrder: 1, text: 'memahami kosa kata dan ungkapan sederhana dalam bahasa Inggris' },
+  { subjectName: 'B. ING', phase: 'C', sortOrder: 2, text: 'merespon dan menyampaikan informasi sederhana secara lisan/tulis' },
+  { subjectName: 'SENI RUPA', phase: 'C', sortOrder: 1, text: 'mengenal dan mengeksplorasi unsur seni rupa' },
+  { subjectName: 'SENI RUPA', phase: 'C', sortOrder: 2, text: 'membuat karya seni rupa sederhana dan menyajikannya' },
+  { subjectName: 'KKA', phase: 'C', sortOrder: 1, text: 'memahami konsep dasar koding dan kecakapan digital' },
+  { subjectName: 'KKA', phase: 'C', sortOrder: 2, text: 'menerapkan berpikir komputasional dalam tugas sederhana' },
+  { subjectName: 'B. SUN', phase: 'C', sortOrder: 1, text: 'memahami kosa kata dan teks sederhana bahasa Sunda' },
+  { subjectName: 'B. SUN', phase: 'C', sortOrder: 2, text: 'menggunakan bahasa Sunda dengan santun dalam komunikasi sehari-hari' },
+  { subjectName: 'PLH', phase: 'C', sortOrder: 1, text: 'memahami pentingnya menjaga lingkungan hidup' },
+  { subjectName: 'PLH', phase: 'C', sortOrder: 2, text: 'mempraktikkan perilaku peduli lingkungan di sekolah dan rumah' },
+]

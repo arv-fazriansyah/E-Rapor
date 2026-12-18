@@ -192,6 +192,8 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
       <label>Kelas <select value={selectedClass?.id||''} onChange={async e=>{const c=classes.find((x:any)=>x.id===e.target.value); if(c) await onLoadClass(c) }}><option value="">Pilih</option>{classes.map((c:any)=><option key={c.id} value={c.id}>{c.rombel}</option>)}</select></label>{' '}
       <label>Semester <select value={semesterId} onChange={async e=>{setSemesterId(e.target.value); if(selectedClass) await onLoadGrades(selectedClass.id, e.target.value)}}><option value="">Pilih</option>{sems.map((s:any)=>{const y=years.find((yy:any)=>yy.id===s.schoolYearId); return <option key={s.id} value={s.id}>{y?.label} - {s.name}</option>})}</select></label>
       {' '}<button onClick={()=>{ if(selectedClass&&semesterId) window.open(`/print/rekap/${selectedClass.id}?semesterId=${encodeURIComponent(semesterId)}`,'_blank') }}>Cetak Rekap (Print View)</button>
+      {' '}<button onClick={async()=>{ if(!selectedClass) return alert('Pilih kelas'); const r:any=await api(`/api/classes/${selectedClass.id}/tps/seed`,{method:'POST'}); alert('TP dibuat: '+(r.created??0)) }}>Seed TP</button>
+      {' '}<button onClick={async()=>{ if(!selectedClass||!semesterId) return alert('Pilih kelas & semester'); const r:any=await api(`/api/classes/${selectedClass.id}/notes/generate`,{method:'POST',body:JSON.stringify({semesterId})}); alert('Catatan dibuat: '+(r.generated??0)) }}>Generate Catatan</button>
     </p>
     {selectedClass && semesterId && subjects.length===0 && <p>Mapel belum disetup. Buka detail kelas lalu klik "Setup Mapel Default".</p>}
     {gradeRows.length>0 && <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>

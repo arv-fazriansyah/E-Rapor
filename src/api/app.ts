@@ -1,8 +1,8 @@
-/// <reference types="@cloudflare/workers-types" />
+﻿/// <reference types="@cloudflare/workers-types" />
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { and, eq, inArray } from 'drizzle-orm'
-import { getDb, users, schools, sessions, schoolYears, semesters, classes, classTeachers, students, classStudents, subjects, classSubjects, grades } from '../db'
+import { getDb, users, schools, sessions, schoolYears, semesters, classes, classTeachers, students, classStudents, subjects, classSubjects, tps, classTps, grades, reportNotes } from '../db'
 import { hashPassword, verifyPassword, newId } from '../lib/auth'
 import { parseDapodik } from '../lib/dapodik'
 import { buildDescription, calcTotalRank } from '../lib/grade'
@@ -223,6 +223,122 @@ app.put('/api/grades', async (c) => {
   else await db.insert(grades).values({ id:newId(), classStudentId:body.classStudentId, classSubjectId:body.classSubjectId, semesterId:body.semesterId, score: body.score===''?null:Number(body.score) })
   return c.json({ok:true})
 })
+app.get('/api/classes/:id/tps', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const ctps = await db.select().from(classTps).where(eq(classTps.classId,classId))
+  const tpRows = ctps.length ? await db.select().from(tps).where(inArray(tps.id, ctps.map(x=>x.tpId).filter(Boolean) as string[])) : []
+  const tpMap = new Map(tpRows.map(t=>[t.id,t]))
+  return c.json({ class:cls, subjects: subs.map(s=>({ classSubjectId:s.cs.id, subjectId:s.s.id, name:s.s.name, kkm:s.cs.kkm })), classTps: ctps.map(x=>({ ...x, text: x.customText || tpMap.get(x.tpId||'')?.text || '' })) })
+})
+
+app.post('/api/classes/:id/tps/seed', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const { TP_SEED_FASE_C } = await import('../lib/tp-seed-fase-c')
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  let created=0
+  for (const sub of subs) {
+    const seeds = TP_SEED_FASE_C.filter(s=>s.subjectName.toLowerCase()===sub.s.name.toLowerCase() && s.phase===cls.phase)
+    for (const seed of seeds) {
+      const exists = (await db.select().from(classTps).where(and(eq(classTps.classId,classId), eq(classTps.subjectId, sub.s.id))).limit(200)).find(r=>r.customText===seed.text)
+      if (exists) continue
+      await db.insert(classTps).values({ id:newId(), classId, tpId:null, subjectId: sub.s.id, active:true, customText: seed.text, sortOrder: seed.sortOrder })
+      created++
+    }
+  }
+  return c.json({ok:true, created})
+})
+
+app.post('/api/classes/:id/tps', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const body=await c.req.json<any>()
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  await db.insert(classTps).values({ id:newId(), classId, tpId:null, subjectId: body.subjectId, active:true, customText: body.text, sortOrder: Number(body.sortOrder||0) })
+  return c.json({ok:true})
+})
+
+app.put('/api/class-tps/:id', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const id=c.req.param('id'); const body=await c.req.json<any>()
+  const row=(await db.select().from(classTps).where(eq(classTps.id,id)).limit(1))[0]
+  if(!row) return c.json({error:'Not found'},404)
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,row.classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Forbidden'},403)
+  await db.update(classTps).set({ customText: body.text ?? row.customText, active: body.active ?? row.active }).where(eq(classTps.id,id))
+  return c.json({ok:true})
+})
+
+app.get('/api/classes/:id/notes', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const semesterId=String(c.req.query('semesterId')||'')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
+  const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const notes = semesterId ? await db.select().from(reportNotes).where(eq(reportNotes.semesterId,semesterId)) : []
+  const noteMap = new Map(notes.map(n=>[n.classStudentId,n]))
+  const rows = studs.map(r=>{
+    const scores=subs.map(sub=>({name:sub.s.name, score:(gradeMap.get(`${r.cs.id}:${sub.cs.id}`) ?? null) as number|null, kkm:sub.cs.kkm}))
+    const total=scores.reduce((a,b)=>a+(b.score??0),0)
+    return { classStudentId:r.cs.id, name:r.s.name, total, scores, absentS:r.cs.absentS, absentI:r.cs.absentI, absentA:r.cs.absentA, note: noteMap.get(r.cs.id)?.teacherNote||'', promotionStatus: noteMap.get(r.cs.id)?.promotionStatus||'' }
+  })
+  const ranked = calcTotalRank(rows.map(r=>({studentId:r.classStudentId, scores:r.scores.map(s=>s.score)})))
+  return c.json({ students: rows.map(r=>({ ...r, rank: ranked.get(r.classStudentId)?.rank ?? null })) })
+})
+
+app.put('/api/notes', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const body=await c.req.json<any>()
+  const cs=(await db.select().from(classStudents).where(eq(classStudents.id, body.classStudentId)).limit(1))[0]
+  if(!cs) return c.json({error:'Not found'},404)
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,cs.classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Forbidden'},403)
+  const existing=(await db.select().from(reportNotes).where(and(eq(reportNotes.classStudentId,body.classStudentId), eq(reportNotes.semesterId,body.semesterId))).limit(1))[0]
+  if(existing) await db.update(reportNotes).set({ teacherNote: body.teacherNote ?? existing.teacherNote, promotionStatus: body.promotionStatus ?? existing.promotionStatus }).where(eq(reportNotes.id, existing.id))
+  else await db.insert(reportNotes).values({ id:newId(), classStudentId:body.classStudentId, semesterId:body.semesterId, teacherNote:body.teacherNote||'', promotionStatus: body.promotionStatus||null })
+  return c.json({ok:true})
+})
+
+app.post('/api/classes/:id/notes/generate', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const body=await c.req.json<any>(); const semesterId=String(body.semesterId||'')
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Not found'},404)
+  const sem=(await db.select().from(semesters).where(eq(semesters.id,semesterId)).limit(1))[0]
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
+  const g = await db.select().from(grades).where(eq(grades.semesterId,semesterId))
+  const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const rows = studs.map(r=>{
+    const scores=subs.map(sub=>({name:sub.s.name, score:(gradeMap.get(`${r.cs.id}:${sub.cs.id}`) ?? null) as number|null}))
+    const total=scores.reduce((a,b)=>a+(b.score??0),0)
+    const valid=scores.filter(s=>s.score!=null) as {name:string;score:number}[]
+    const strong=[...valid].sort((a,b)=>b.score-a.score)[0]
+    const weak=[...valid].sort((a,b)=>a.score-b.score)[0]
+    return { csId:r.cs.id, name:r.s.name, total, strong, weak, absentS:r.cs.absentS, absentI:r.cs.absentI, absentA:r.cs.absentA }
+  })
+  const ranked = calcTotalRank(rows.map(r=>({studentId:r.csId, scores:subs.map(sub=>(gradeMap.get(`${r.csId}:${sub.cs.id}`) ?? null) as number|null)})))
+  let count=0
+  for (const r of rows) {
+    const rank = ranked.get(r.csId)?.rank
+    const parts = [] as string[]
+    if (r.strong) parts.push(`memiliki pemahaman yang baik dalam ${r.strong.name}`)
+    if (r.weak && r.weak.name !== r.strong?.name) parts.push(`perlu bimbingan lebih lanjut dalam ${r.weak.name}`)
+    parts.push(`dengan total nilai ${r.total}${rank?` (peringkat ${rank})`:''}`)
+    const att = (r.absentS+r.absentI+r.absentA)===0 ? 'kehadiran sangat baik' : `kehadiran perlu diperhatikan (S:${r.absentS}, I:${r.absentI}, A:${r.absentA})`
+    parts.push(att)
+    const note = `Ananda ${r.name.split(' ')[0]} ${parts.join(', ')}.`
+    const existing=(await db.select().from(reportNotes).where(and(eq(reportNotes.classStudentId,r.csId), eq(reportNotes.semesterId,semesterId))).limit(1))[0]
+    const promotion = sem?.name==='Genap' ? (existing?.promotionStatus || '') : null
+    if(existing) await db.update(reportNotes).set({ teacherNote: note, promotionStatus: promotion }).where(eq(reportNotes.id, existing.id))
+    else await db.insert(reportNotes).values({ id:newId(), classStudentId:r.csId, semesterId, teacherNote: note, promotionStatus: promotion })
+    count++
+  }
+  return c.json({ok:true, generated:count})
+})
+
 app.get('/print/rekap/:classId', async (c) => {
   const semesterId = String(c.req.query('semesterId') || '')
   const db = getDb(c.env.DB); const classId = c.req.param('classId')
@@ -262,9 +378,15 @@ app.get('/print/rapor/:classId/:classStudentId', async (c) => {
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
   const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
   const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
+  const ctps = await db.select().from(classTps).where(eq(classTps.classId,classId))
+  const tpsBySubject = new Map<string, string[]>()
+  for (const t of ctps.filter(x=>x.active!==false)) { const arr=tpsBySubject.get(t.subjectId)||[]; arr.push((t.customText||'') as string); tpsBySubject.set(t.subjectId, arr) }
+  const noteRow = semesterId ? (await db.select().from(reportNotes).where(and(eq(reportNotes.classStudentId,row.cs.id), eq(reportNotes.semesterId,semesterId))).limit(1))[0] : null
+  const teacherNote = noteRow?.teacherNote || '-'
+  const promotion = noteRow?.promotionStatus || 'Naik / Tinggal kelas ...'
   const scoreRows = subs.map((sub,i)=>{
     const score=(gradeMap.get(`${row.cs.id}:${sub.cs.id}`) ?? null) as number|null
-    const desc = buildDescription(score, sub.cs.kkm, { high: sub.s.name, low: sub.s.name })
+    const tpList = ((tpsBySubject.get(sub.s.id)||[]) as string[]).filter(Boolean); const desc = buildDescription(score, sub.cs.kkm, { high: tpList[0] || sub.s.name, low: tpList[1] || tpList[0] || sub.s.name })
     return { no:i+1, name:sub.s.name, score, desc }
   })
   const isGenap = sem?.name === 'Genap'
@@ -290,10 +412,10 @@ app.get('/print/rapor/:classId/:classStudentId', async (c) => {
   <br/>
   <table><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody><tr><td>1</td><td>-</td><td>-</td></tr></tbody></table>
   <br/>
-  <table><tr><td style="width:60%"><b>Catatan Wali Kelas</b><br/><br/></td><td><b>Tanggapan Orang Tua/Wali Murid</b><br/><br/></td></tr></table>
+  <table><tr><td style="width:60%"><b>Catatan Wali Kelas</b><br/>${teacherNote}</td><td><b>Tanggapan Orang Tua/Wali Murid</b><br/><br/></td></tr></table>
   <br/>
   <table><tr><td style="width:40%"><b>Ketidakhadiran</b><br/>Sakit: ${row.cs.absentS} hari<br/>Izin: ${row.cs.absentI} hari<br/>Tanpa Keterangan: ${row.cs.absentA} hari</td>
-  <td>${isGenap?'<b>Keputusan:</b><br/>Berdasarkan pencapaian seluruh kompetensi peserta didik dinyatakan:<br/><br/>Naik / Tinggal kelas ...':' '}</td></tr></table>
+  <td>${isGenap?`<b>Keputusan:</b><br/>Berdasarkan pencapaian seluruh kompetensi peserta didik dinyatakan:<br/><br/>${promotion}`:' '}</td></tr></table>
   <br/>
   <table style="border:none"><tr><td style="border:none;width:50%">Orang Tua/Wali,<br/><br/><br/>____________________</td>
   <td style="border:none"> ${school?.regency||''}, ${sem?.reportDate||''}<br/>Wali Kelas,<br/><br/><br/>____________________</td></tr>
@@ -301,3 +423,5 @@ app.get('/print/rapor/:classId/:classStudentId', async (c) => {
   </body></html>`
   return c.html(html)
 })
+
+
