@@ -94,6 +94,31 @@ app.post('/api/auth/logout', async (c) => {
   deleteCookie(c,'sid',{path:'/'}); return c.json({ok:true})
 })
 
+app.get('/api/school-lookup', async (c) => {
+  needAdmin(c)
+  const npsn = (c.req.query('npsn') || '').trim()
+  if (!npsn) return c.json({ error: 'NPSN wajib' }, 400)
+  try {
+    const res = await fetch(`https://api.data.belajar.id/data-portal-backend/v1/master-data/satuan-pendidikan/details/${encodeURIComponent(npsn)}`)
+    if (!res.ok) return c.json({ error: 'Data sekolah tidak ditemukan' }, 404)
+    const data = await res.json() as any
+    const s = data?.satuanPendidikan || data?.data?.satuanPendidikan
+    if (!s || !s.nama) return c.json({ error: 'Data sekolah tidak ditemukan' }, 404)
+    return c.json({
+      name: s.nama || '',
+      npsn: s.npsn || npsn,
+      email: s.email || '',
+      address: s.alamatJalan || '',
+      village: s.namaDesaDagri || s.namaDesa || '',
+      district: s.namaKecamatanDagri || s.namaKecamatan || '',
+      regency: s.namaKabupatenDagri || s.namaKabupaten || '',
+    })
+  } catch (e: any) {
+    if (e instanceof Response) throw e
+    return c.json({ error: 'Gagal mengambil data sekolah' }, 502)
+  }
+})
+
 app.put('/api/school', async (c) => {
   const u = needAdmin(c); const body = await c.req.json<any>(); const db=getDb(c.env.DB)
   await db.update(schools).set({ name:body.name, npsn:body.npsn, email:body.email, address:body.address, village:body.village, district:body.district, regency:body.regency, principalName:body.principalName, principalNip:body.principalNip }).where(eq(schools.id, u.schoolId))
@@ -117,8 +142,12 @@ app.get('/api/school-years', async (c) => {
   return c.json({years, semesters:sems})
 })
 
-async function deleteInChunks<T>(ids: string[], fn: (chunk: string[]) => Promise<T>) {
-  for (let i = 0; i < ids.length; i += 80) await fn(ids.slice(i, i + 80))
+async function batchDeleteByIds(db:any, table:any, col:any, ids:string[]) {
+  if (!ids.length) return
+  const stmts:any[] = []
+  for (let i = 0; i < ids.length; i += 80) stmts.push(db.delete(table).where(inArray(col, ids.slice(i, i + 80))))
+  if (stmts.length === 1) { await stmts[0]; return }
+  await db.batch(stmts)
 }
 
 app.delete('/api/school-years/:id', async (c) => {
@@ -131,17 +160,17 @@ app.delete('/api/school-years/:id', async (c) => {
   const semIds = sems.map(x=>x.id)
   if (classIds.length) {
     const csRows = await db.select().from(classStudents).where(inArray(classStudents.classId, classIds))
-    const csIds = csRows.map(x=>x.id)
-    await deleteInChunks(csIds, (chunk) => db.delete(reportNotes).where(inArray(reportNotes.classStudentId, chunk)))
-    await deleteInChunks(csIds, (chunk) => db.delete(grades).where(inArray(grades.classStudentId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(classTps).where(inArray(classTps.classId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(classSubjects).where(inArray(classSubjects.classId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(classTeachers).where(inArray(classTeachers.classId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(classStudents).where(inArray(classStudents.classId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(sessions).where(inArray(sessions.classId, chunk)))
-    await deleteInChunks(classIds, (chunk) => db.delete(classes).where(inArray(classes.id, chunk)))
+    const csIds = csRows.map((x:any)=>x.id)
+    await batchDeleteByIds(db, reportNotes, reportNotes.classStudentId, csIds)
+    await batchDeleteByIds(db, grades, grades.classStudentId, csIds)
+    await batchDeleteByIds(db, classTps, classTps.classId, classIds)
+    await batchDeleteByIds(db, classSubjects, classSubjects.classId, classIds)
+    await batchDeleteByIds(db, classTeachers, classTeachers.classId, classIds)
+    await batchDeleteByIds(db, classStudents, classStudents.classId, classIds)
+    await batchDeleteByIds(db, sessions, sessions.classId, classIds)
+    await batchDeleteByIds(db, classes, classes.id, classIds)
   }
-  await deleteInChunks(semIds, (chunk) => db.delete(semesters).where(inArray(semesters.id, chunk)))
+  await batchDeleteByIds(db, semesters, semesters.id, semIds)
   // detach/delete students that belong to this school year
   await db.delete(students).where(and(eq(students.schoolId, u.schoolId), eq(students.schoolYearId, id)))
   await db.delete(schoolYears).where(eq(schoolYears.id,id))
