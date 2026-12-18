@@ -97,34 +97,35 @@ export default function App() {
 }
 
 function Auth({ onDone }: { onDone: () => void }) {
-  const [mode, setMode] = useState<'login'|'register'|'registerTeacher'>('login')
+  const [mode, setMode] = useState<'login'|'register'|'class'>('login')
   const [f, setF] = useState<any>({})
   const [err, setErr] = useState('')
   const set = (k:string,v:string)=>setF((s:any)=>({...s,[k]:v}))
   async function submit(e:any){ e.preventDefault(); setErr(''); try {
     if(mode==='login') await api('/api/auth/login',{method:'POST',body:JSON.stringify({email:f.email,password:f.password})})
     else if(mode==='register') await api('/api/auth/register-admin',{method:'POST',body:JSON.stringify({name:f.name,email:f.email,password:f.password,licenseCode:f.licenseCode,schoolName:f.schoolName})})
-    else await api('/api/auth/register-teacher',{method:'POST',body:JSON.stringify({schoolId:f.schoolId,name:f.name,email:f.email,password:f.password})})
+    else await api('/api/auth/class-login',{method:'POST',body:JSON.stringify({token:f.token})})
     onDone()
   } catch(e:any){ setErr(e.message) } }
   return <main style={{fontFamily:'sans-serif',padding:16,maxWidth:480,margin:'40px auto'}}>
     <h1>Rapor Web</h1>
     <p>
-      <button onClick={()=>setMode('login')}>Login</button>{' '}
+      <button onClick={()=>setMode('login')}>Login Admin</button>{' '}
       <button onClick={()=>setMode('register')}>Daftar Admin Sekolah</button>{' '}
-      <button onClick={()=>setMode('registerTeacher')}>Daftar Guru</button>
+      <button onClick={()=>setMode('class')}>Masuk dengan Token Kelas</button>
     </p>
     {err && <p style={{color:'red'}}>{err}</p>}
     <form onSubmit={submit}>
-      {mode!=='login' && <p><label>Nama<br/><input value={f.name||''} onChange={e=>set('name',e.target.value)} required/></label></p>}
+      {mode==='register' && <p><label>Nama Admin<br/><input value={f.name||''} onChange={e=>set('name',e.target.value)} required/></label></p>}
       {mode==='register' && <p><label>Nama Sekolah<br/><input value={f.schoolName||''} onChange={e=>set('schoolName',e.target.value)}/></label></p>}
       {mode==='register' && <p><label>Kode Lisensi<br/><input value={f.licenseCode||''} onChange={e=>set('licenseCode',e.target.value)} required/></label></p>}
-      {mode==='registerTeacher' && <p><label>ID Sekolah (dari admin)<br/><input value={f.schoolId||''} onChange={e=>set('schoolId',e.target.value)} required/></label></p>}
-      <p><label>Email<br/><input type="email" value={f.email||''} onChange={e=>set('email',e.target.value)} required/></label></p>
-      <p><label>Password<br/><input type="password" value={f.password||''} onChange={e=>set('password',e.target.value)} required/></label></p>
-      <button type="submit">{mode==='login'?'Login':'Daftar'}</button>
+      {mode!=='class' && <p><label>Email<br/><input type="email" value={f.email||''} onChange={e=>set('email',e.target.value)} required/></label></p>}
+      {mode!=='class' && <p><label>Password<br/><input type="password" value={f.password||''} onChange={e=>set('password',e.target.value)} required/></label></p>}
+      {mode==='class' && <p><label>Token Kelas (dari Admin Sekolah)<br/><input value={f.token||''} onChange={e=>set('token',e.target.value)} required/></label></p>}
+      <button type="submit">{mode==='class' ? 'Masuk Kelas' : (mode==='login' ? 'Login' : 'Daftar')}</button>
     </form>
     {mode==='register' && <p><small>Demo license: <code>RAPOR-DEMO-2026</code></small></p>}
+    {mode==='class' && <p><small>Guru tidak perlu daftar. Minta token kelas ke Admin Sekolah.</small></p>}
   </main>
 }
 
@@ -192,8 +193,8 @@ function ClassDetail({ cls, students, subjects, onSetup, onReload }: any) {
     <ul>{subjects.map((s:any)=><li key={s.classSubjectId||s.id}>{s.name}  -  KKM {s.kkm}  -  {s.active?'aktif':'nonaktif'}</li>)}</ul>
     <h3>Siswa ({students.length})</h3>
     <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>
-      <thead><tr><th>No</th><th>NIS</th><th>NISN</th><th>Nama</th><th>L/P</th><th>TTL</th></tr></thead>
-      <tbody>{students.map((s:any,i:number)=><tr key={s.id}><td>{i+1}</td><td>{s.nis}</td><td>{s.nisn}</td><td>{s.name}</td><td>{s.gender}</td><td>{s.birthPlace}, {s.birthDate}</td></tr>)}</tbody>
+      <thead><tr><th>No</th><th>NIS</th><th>NISN</th><th>Nama</th><th>L/P</th><th>TTL</th><th>Status</th><th>Aksi</th></tr></thead>
+      <tbody>{students.map((s:any,i:number)=><tr key={s.classStudentId||s.id}><td>{i+1}</td><td>{s.nis}</td><td>{s.nisn}</td><td>{s.name}</td><td>{s.gender}</td><td>{s.birthPlace}, {s.birthDate}</td><td>{s.status||'aktif'}</td><td>{(s.status||'aktif')==='aktif' ? <button onClick={async()=>{await api('/api/class-students/'+s.classStudentId+'/status',{method:'PUT',body:JSON.stringify({status:'mutasi'})}); onReload()}}>Tandai Mutasi</button> : <button onClick={async()=>{await api('/api/class-students/'+s.classStudentId+'/status',{method:'PUT',body:JSON.stringify({status:'aktif'})}); onReload()}}>Aktifkan</button>}</td></tr>)}</tbody>
     </table>
   </div>
 }

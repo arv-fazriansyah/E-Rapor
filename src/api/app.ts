@@ -8,7 +8,7 @@ import { parseDapodik } from '../lib/dapodik'
 import { buildDescription, calcTotalRank } from '../lib/grade'
 
 export type Env = { DB: D1Database; LICENSE_CODES?: string }
-type AppUser = { id: string; schoolId: string; role: 'admin' | 'teacher'; name: string; email: string }
+type AppUser = { id: string; schoolId: string; role: 'admin' | 'teacher'; name: string; email: string; classId?: string }
 type Vars = { user: AppUser | null }
 
 export const app = new Hono<{ Bindings: Env; Variables: Vars }>()
@@ -20,9 +20,16 @@ app.use('*', async (c, next) => {
   const rows = await db.select().from(sessions).where(eq(sessions.id, sid)).limit(1)
   const sess = rows[0]
   if (!sess || new Date(sess.expiresAt) < new Date()) { c.set('user', null); return next() }
-  const urows = await db.select().from(users).where(eq(users.id, sess.userId)).limit(1)
-  const u = urows[0]
-  c.set('user', u ? { id: u.id, schoolId: u.schoolId, role: u.role as any, name: u.name, email: u.email } : null)
+  if (sess.userId) {
+    const urows = await db.select().from(users).where(eq(users.id, sess.userId)).limit(1)
+    const u = urows[0]
+    c.set('user', u ? { id: u.id, schoolId: u.schoolId, role: u.role as any, name: u.name, email: u.email } : null)
+  } else if ((sess as any).classId) {
+    const cls = (await db.select().from(classes).where(eq(classes.id, (sess as any).classId)).limit(1))[0]
+    c.set('user', cls ? { id: 'class:' + cls.id, schoolId: cls.schoolId, role: 'teacher', name: 'Wali Kelas ' + cls.rombel, email: '', classId: cls.id } : null)
+  } else {
+    c.set('user', null)
+  }
   await next()
 })
 
@@ -32,6 +39,7 @@ const needUser = (c: any): AppUser => {
   return u
 }
 const needAdmin = (c: any) => { const u = needUser(c); if (u.role !== 'admin') throw new Response('Forbidden', { status: 403 }); return u }
+const assertClassAccess = (u: AppUser, classId: string) => { if ((u as any).classId && (u as any).classId !== classId) throw new Response('Forbidden', { status: 403 }) }
 const phaseOf = (grade: string) => ({ I:'A', II:'A', III:'B', IV:'B', V:'C', VI:'C' } as any)[grade] || 'C'
 
 app.get('/api/health', (c) => c.json({ ok: true }))
@@ -40,7 +48,8 @@ app.get('/api/me', async (c) => {
   if (!user) return c.json({ user: null }, 401)
   const db = getDb(c.env.DB)
   const school = (await db.select().from(schools).where(eq(schools.id, user.schoolId)).limit(1))[0]
-  return c.json({ user, school })
+  const cls = (user as any).classId ? (await db.select().from(classes).where(eq(classes.id, (user as any).classId)).limit(1))[0] : null
+  return c.json({ user, school, class: cls })
 })
 
 app.post('/api/auth/register-admin', async (c) => {
@@ -57,18 +66,17 @@ app.post('/api/auth/register-admin', async (c) => {
   setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
   return c.json({ ok: true })
 })
-app.post('/api/auth/register-teacher', async (c) => {
+app.post('/api/auth/class-login', async (c) => {
   const body = await c.req.json<any>()
+  const token = String(body.token || '').trim().toUpperCase()
+  if (!token) return c.json({ error: 'Token kelas wajib diisi' }, 400)
   const db = getDb(c.env.DB)
-  const school = (await db.select().from(schools).where(eq(schools.id, body.schoolId)).limit(1))[0]
-  if (!school) return c.json({ error: 'Sekolah tidak ditemukan' }, 400)
-  const exists = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
-  if (exists[0]) return c.json({ error: 'Email sudah terdaftar' }, 400)
-  const now = new Date().toISOString(); const userId=newId(); const sessionId=newId()
-  await db.insert(users).values({ id:userId, schoolId:school.id, role:'teacher', name:body.name, email:body.email, passwordHash: await hashPassword(body.password), nip: body.nip||null, createdAt: now })
-  await db.insert(sessions).values({ id: sessionId, userId, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
-  setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
-  return c.json({ ok:true })
+  const cls = (await db.select().from(classes).where(eq(classes.token, token)).limit(1))[0]
+  if (!cls) return c.json({ error: 'Token kelas tidak ditemukan. Minta token ke Admin Sekolah.' }, 404)
+  const sessionId = newId()
+  await db.insert(sessions).values({ id: sessionId, userId: null as any, classId: cls.id, expiresAt: new Date(Date.now() + 30 * 86400000).toISOString() } as any)
+  setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 30 * 86400 })
+  return c.json({ ok: true, class: { id: cls.id, rombel: cls.rombel, gradeLevel: cls.gradeLevel } })
 })
 app.post('/api/auth/login', async (c) => {
   const body = await c.req.json<any>()
@@ -130,22 +138,65 @@ app.post('/api/import/students', async (c) => {
     const id=newId(); rombelMap.set(r,id)
     await db.insert(classes).values({ id, schoolId:u.schoolId, schoolYearId, rombel:r, gradeLevel:gradeRoman, phase:phaseOf(gradeRoman), token: Math.random().toString(36).slice(2,8).toUpperCase() })
   }
-  let count=0
+  let count=0, created=0, updated=0
+  const seenStudentIds = new Set<string>()
   for (const row of parsed.rows) {
-    const id=newId()
-    await db.insert(students).values({ id, schoolId:u.schoolId, schoolYearId, nis:row.nis, nisn:row.nisn, name:row.name, gender:row.jk, birthPlace:row.birthPlace, birthDate:row.birthDate, religion:row.religion, address:row.address, rt:row.rt, rw:row.rw, hamlet:row.hamlet, village:row.village, district:row.district, fatherName:row.fatherName, motherName:row.motherName, fatherJob:row.fatherJob, motherJob:row.motherJob, rombelSource:row.rombel })
+    // upsert by NISN then NIS (NIPD) within school
+    let existing = null as any
+    if (row.nisn) existing = (await db.select().from(students).where(and(eq(students.schoolId,u.schoolId), eq(students.nisn, row.nisn))).limit(1))[0] || null
+    if (!existing && row.nis) existing = (await db.select().from(students).where(and(eq(students.schoolId,u.schoolId), eq(students.nis, row.nis))).limit(1))[0] || null
+    const payload = { schoolId:u.schoolId, schoolYearId, nis:row.nis, nisn:row.nisn, name:row.name, gender:row.jk, birthPlace:row.birthPlace, birthDate:row.birthDate, religion:row.religion, address:row.address, rt:row.rt, rw:row.rw, hamlet:row.hamlet, village:row.village, district:row.district, fatherName:row.fatherName, motherName:row.motherName, fatherJob:row.fatherJob, motherJob:row.motherJob, rombelSource:row.rombel }
+    let studentId = ''
+    if (existing) {
+      studentId = existing.id
+      await db.update(students).set(payload).where(eq(students.id, existing.id))
+      updated++
+    } else {
+      studentId = newId()
+      await db.insert(students).values({ id: studentId, ...payload })
+      created++
+    }
+    seenStudentIds.add(studentId)
     const classId = rombelMap.get(row.rombel)
-    if (classId) await db.insert(classStudents).values({ id:newId(), classId, studentId:id, absentS:0, absentI:0, absentA:0 })
+    if (classId) {
+      const cs = (await db.select().from(classStudents).where(and(eq(classStudents.classId,classId), eq(classStudents.studentId,studentId))).limit(1))[0]
+      if (cs) {
+        await db.update(classStudents).set({ status:'aktif', leftAt: null }).where(eq(classStudents.id, cs.id))
+      } else {
+        // if student existed in another class same school year, mark old as mutasi
+        const yearClassIds = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId)))).map(x=>x.id)
+        if (yearClassIds.length) {
+          const oldLinks = await db.select().from(classStudents).where(and(eq(classStudents.studentId,studentId), inArray(classStudents.classId, yearClassIds)))
+          for (const ol of oldLinks) await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, ol.id))
+        }
+        await db.insert(classStudents).values({ id:newId(), classId, studentId, absentS:0, absentI:0, absentA:0, status:'aktif', leftAt:null })
+      }
+    }
     count++
   }
-  return c.json({ ok:true, imported:count, rombels:parsed.rombels })
+  // students in this school year but not in file -> mark mutasi (not deleted)
+  const yearClassIdsAll = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId)))).map(x=>x.id)
+  let markedMutasi = 0
+  if (yearClassIdsAll.length) {
+    const links = await db.select().from(classStudents).where(inArray(classStudents.classId, yearClassIdsAll))
+    for (const link of links) {
+      if (!seenStudentIds.has(link.studentId) && link.status === 'aktif') {
+        await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, link.id))
+        markedMutasi++
+      }
+    }
+  }
+  return c.json({ ok:true, imported:count, created, updated, markedMutasi, rombels:parsed.rombels })
 })
 
 app.get('/api/classes', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB)
   let cls
-  if (u.role==='admin') cls = await db.select().from(classes).where(eq(classes.schoolId,u.schoolId))
-  else {
+  if ((u as any).classId) {
+    cls = await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.id, (u as any).classId)))
+  } else if (u.role==='admin') {
+    cls = await db.select().from(classes).where(eq(classes.schoolId,u.schoolId))
+  } else {
     const mine = await db.select().from(classTeachers).where(eq(classTeachers.userId,u.id))
     const ids = mine.map(m=>m.classId); cls = ids.length ? await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), inArray(classes.id, ids))) : []
   }
@@ -161,16 +212,29 @@ app.post('/api/classes/:id/claim', async (c) => {
   return c.json({ok:true})
 })
 
+app.put('/api/class-students/:id/status', async (c) => {
+  const u=needUser(c); const db=getDb(c.env.DB); const id=c.req.param('id'); const body=await c.req.json<any>()
+  const row=(await db.select().from(classStudents).where(eq(classStudents.id,id)).limit(1))[0]
+  if(!row) return c.json({error:'Not found'},404)
+  const cls=(await db.select().from(classes).where(and(eq(classes.id,row.classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
+  if(!cls) return c.json({error:'Forbidden'},403)
+  const status = ['aktif','mutasi','keluar','lulus'].includes(body.status) ? body.status : 'aktif'
+  await db.update(classStudents).set({ status, leftAt: status==='aktif'?null:new Date().toISOString() }).where(eq(classStudents.id,id))
+  return c.json({ok:true})
+})
+
 app.get('/api/classes/:id/students', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
-  const rows = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
-  return c.json({ class: cls, students: rows.map(r=>({ ...r.s, classStudentId:r.cs.id, absentS:r.cs.absentS, absentI:r.cs.absentI, absentA:r.cs.absentA })) })
+  const rows = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.status,'aktif')))
+  return c.json({ class: cls, students: rows.map(r=>({ ...r.s, classStudentId:r.cs.id, absentS:r.cs.absentS, absentI:r.cs.absentI, absentA:r.cs.absentA, status:r.cs.status })) })
 })
 
 app.get('/api/classes/:id/subjects', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   const rows = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
@@ -179,6 +243,7 @@ app.get('/api/classes/:id/subjects', async (c) => {
 
 app.post('/api/classes/:id/subjects/setup', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   const body=await c.req.json<any>(); const kkm = Number(body.kkm||60)
@@ -198,9 +263,10 @@ app.post('/api/classes/:id/subjects/setup', async (c) => {
 
 app.get('/api/classes/:id/grades', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const semesterId=String(c.req.query('semesterId')||'')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
-  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.status,'aktif')))
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
   const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
   const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
@@ -229,6 +295,7 @@ app.put('/api/grades', async (c) => {
 })
 app.get('/api/classes/:id/tps', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
@@ -240,6 +307,7 @@ app.get('/api/classes/:id/tps', async (c) => {
 
 app.post('/api/classes/:id/tps/seed', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   const { TP_SEED_FASE_C } = await import('../lib/tp-seed-fase-c')
@@ -259,6 +327,7 @@ app.post('/api/classes/:id/tps/seed', async (c) => {
 
 app.post('/api/classes/:id/tps', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const body=await c.req.json<any>()
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   await db.insert(classTps).values({ id:newId(), classId, tpId:null, subjectId: body.subjectId, active:true, customText: body.text, sortOrder: Number(body.sortOrder||0) })
@@ -277,9 +346,10 @@ app.put('/api/class-tps/:id', async (c) => {
 
 app.get('/api/classes/:id/notes', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const semesterId=String(c.req.query('semesterId')||'')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
-  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.status,'aktif')))
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
   const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
   const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
@@ -308,10 +378,11 @@ app.put('/api/notes', async (c) => {
 
 app.post('/api/classes/:id/notes/generate', async (c) => {
   const u=needUser(c); const db=getDb(c.env.DB); const classId=c.req.param('id'); const body=await c.req.json<any>(); const semesterId=String(body.semesterId||'')
+  try { const __u = (c as any).get('user'); if (__u) assertClassAccess(__u, classId) } catch(e){ if(e instanceof Response) return e as any; throw e }
   const cls=(await db.select().from(classes).where(and(eq(classes.id,classId), eq(classes.schoolId,u.schoolId))).limit(1))[0]
   if(!cls) return c.json({error:'Not found'},404)
   const sem=(await db.select().from(semesters).where(eq(semesters.id,semesterId)).limit(1))[0]
-  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.status,'aktif')))
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
   const g = await db.select().from(grades).where(eq(grades.semesterId,semesterId))
   const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
@@ -349,7 +420,7 @@ app.get('/api/print/rekap/:classId', async (c) => {
   const cls = (await db.select().from(classes).where(eq(classes.id,classId)).limit(1))[0]
   if(!cls) return c.text('Not found',404)
   const school = (await db.select().from(schools).where(eq(schools.id, cls.schoolId)).limit(1))[0]
-  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(eq(classStudents.classId,classId))
+  const studs = await db.select({ cs: classStudents, s: students }).from(classStudents).innerJoin(students, eq(classStudents.studentId, students.id)).where(and(eq(classStudents.classId,classId), eq(classStudents.status,'aktif')))
   const subs = await db.select({ cs: classSubjects, s: subjects }).from(classSubjects).innerJoin(subjects, eq(classSubjects.subjectId, subjects.id)).where(eq(classSubjects.classId,classId))
   const g = semesterId ? await db.select().from(grades).where(eq(grades.semesterId,semesterId)) : []
   const gradeMap = new Map(g.map(x=>[`${x.classStudentId}:${x.classSubjectId}`, x.score]))
@@ -427,6 +498,8 @@ app.get('/api/print/rapor/:classId/:classStudentId', async (c) => {
   </body></html>`
   return c.html(html)
 })
+
+
 
 
 

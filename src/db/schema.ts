@@ -29,7 +29,8 @@ export const users = sqliteTable('users', {
 
 export const sessions = sqliteTable('sessions', {
   id: text('id').primaryKey(),
-  userId: text('user_id').notNull().references(() => users.id),
+  userId: text('user_id').references(() => users.id),
+  classId: text('class_id').references(() => classes.id),
   expiresAt: text('expires_at').notNull(),
 })
 
@@ -97,6 +98,8 @@ export const classStudents = sqliteTable('class_students', {
   absentI: integer('absent_i').notNull().default(0),
   absentA: integer('absent_a').notNull().default(0),
   previousEducation: text('previous_education'),
+  status: text('status').notNull().default('aktif'), // aktif | mutasi | keluar | lulus
+  leftAt: text('left_at'),
 })
 
 export const subjects = sqliteTable('subjects', {
