@@ -63,13 +63,13 @@ export default function App() {
 
   return (
     <div style={{ minHeight: '100vh' }}>
-      <div style={{ padding: '12px 20px', borderBottom: '1px solid #ccc', background: '#fafafa', display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
+      <div style={{ padding: '8px', borderBottom: '1px solid #000', display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
         <div><b>Rapor Web</b>{school?.name ? ` - ${school.name}` : ''}{school?.npsn ? ` (NPSN ${school.npsn})` : ''}</div>
         <div>Login: {user.name} ({user.role})</div>
       </div>
       <div style={{ display: 'flex', minHeight: 'calc(100vh - 49px)' }}>
-        <aside style={{ width: 220, borderRight: '1px solid #ccc', padding: 16, boxSizing: 'border-box', background:'#fcfcfc' }}>
-          <div style={{ marginBottom: 10, fontSize:12, color:'#555', textTransform:'uppercase', letterSpacing:0.5 }}>Menu</div>
+        <aside style={{ width: 200, borderRight: '1px solid #000', padding: 8 }}>
+          <div><b>Menu</b></div>
           {user.role !== 'admin' && <NavBtn id="home" label="Home" />}
           {user.role === 'admin' && <NavBtn id="school" label="Data Sekolah" />}
           {user.role === 'admin' && <NavBtn id="admin" label="Data Siswa" />}
@@ -78,7 +78,7 @@ export default function App() {
           <hr />
           <div><button onClick={doLogout} style={{ width: '100%', textAlign: 'left', padding: 6 }}>Logout</button></div>
         </aside>
-        <main style={{ flex: 1, padding: 20, minWidth: 0, maxWidth: 1100 }}>
+        <main style={{ flex: 1, padding: 8, minWidth: 0 }}>
           {msg && <p><b>{msg}</b></p>}
 
           {activePage === 'home' && <div>
@@ -249,6 +249,7 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
     </table>}
   </div>
 }
+
 
 
 
