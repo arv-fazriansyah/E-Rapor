@@ -23,8 +23,18 @@ export type DapodikRow = {
 
 export type DapodikParseResult = {
   schoolName?: string
+  downloadedAt?: string
   rows: DapodikRow[]
   rombels: string[]
+}
+
+export function schoolYearLabelFromDate(dateStr?: string): string {
+  const d = dateStr ? new Date(dateStr) : new Date()
+  const valid = !isNaN(d.getTime()) ? d : new Date()
+  const month = valid.getMonth() + 1 // 1-12
+  const year = valid.getFullYear()
+  const start = month >= 7 ? year : year - 1
+  return `${start}/${start + 1}`
 }
 
 function cell(v: unknown): string {
@@ -82,11 +92,16 @@ export function parseDapodik(buffer: ArrayBuffer): DapodikParseResult {
 
   if (nama < 0 || nipd < 0) throw new Error('FORMAT_DAPODIK_TIDAK_DIKENAL')
 
-  // school name heuristic from first rows
+  // school name + download date heuristic from first rows
   let schoolName: string | undefined
+  let downloadedAt: string | undefined
   for (let i = 0; i < headerIdx; i++) {
+    const row = (aoa[i] || []).map(cell)
+    const joined = row.filter(Boolean).join(' ')
     const v = cell((aoa[i] || [])[0])
-    if (v && /SD|SMP|SMA|MI|MTS|MA/i.test(v)) { schoolName = v; break }
+    if (!schoolName && v && /SD|SMP|SMA|MI|MTS|MA/i.test(v)) { schoolName = v }
+    const m = joined.match(/Tanggal Unduhs*:s*(d{4}-d{2}-d{2})/)
+    if (m) downloadedAt = m[1]
   }
 
   const rows: DapodikRow[] = []
@@ -119,5 +134,5 @@ export function parseDapodik(buffer: ArrayBuffer): DapodikParseResult {
   }
 
   const rombels = Array.from(new Set(rows.map((r) => r.rombel).filter(Boolean)))
-  return { schoolName, rows, rombels }
+  return { schoolName, downloadedAt, rows, rombels }
 }

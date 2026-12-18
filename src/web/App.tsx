@@ -63,13 +63,13 @@ export default function App() {
 
   return (
     <div style={{ minHeight: '100vh' }}>
-      <div style={{ padding: '8px', borderBottom: '1px solid #000', display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
+      <div style={{ padding: '12px 20px', borderBottom: '1px solid #ccc', background: '#fafafa', display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
         <div><b>Rapor Web</b>{school?.name ? ` - ${school.name}` : ''}{school?.npsn ? ` (NPSN ${school.npsn})` : ''}</div>
         <div>Login: {user.name} ({user.role})</div>
       </div>
       <div style={{ display: 'flex', minHeight: 'calc(100vh - 49px)' }}>
-        <aside style={{ width: 200, borderRight: '1px solid #000', padding: 8 }}>
-          <div><b>Menu</b></div>
+        <aside style={{ width: 220, borderRight: '1px solid #ccc', padding: 16, boxSizing: 'border-box', background:'#fcfcfc' }}>
+          <div style={{ marginBottom: 10, fontSize:12, color:'#555', textTransform:'uppercase', letterSpacing:0.5 }}>Menu</div>
           {user.role !== 'admin' && <NavBtn id="home" label="Home" />}
           {user.role === 'admin' && <NavBtn id="school" label="Data Sekolah" />}
           {user.role === 'admin' && <NavBtn id="admin" label="Data Siswa" />}
@@ -78,7 +78,7 @@ export default function App() {
           <hr />
           <div><button onClick={doLogout} style={{ width: '100%', textAlign: 'left', padding: 6 }}>Logout</button></div>
         </aside>
-        <main style={{ flex: 1, padding: 8, minWidth: 0 }}>
+        <main style={{ flex: 1, padding: 20, minWidth: 0, maxWidth: 1100 }}>
           {msg && <p><b>{msg}</b></p>}
 
           {activePage === 'home' && <div>
@@ -159,27 +159,14 @@ function SchoolForm({ school, onSaved }: any) {
 }
 
 function AdminPanel({ years, sems, onDone }: any) {
-  const [label,setLabel]=useState('2026/2027')
-  const [yearId,setYearId]=useState('')
   const [file,setFile]=useState<File|null>(null)
   const [msg,setMsg]=useState('')
   return <div>
     <h2>Data Siswa</h2>
 
-    <h3>Tahun Ajaran</h3>
-    <form onSubmit={async(e)=>{e.preventDefault(); try { await api('/api/school-years',{method:'POST',body:JSON.stringify({label})}); setMsg('Tahun ajaran dibuat'); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'flex',gap:8,alignItems:'end',flexWrap:'wrap',marginBottom:12}}>
-      <label style={{margin:0}}>Tahun Ajaran<input value={label} onChange={e=>setLabel(e.target.value)} style={{maxWidth:180}}/></label>
-      <button type="submit">Buat</button>
-    </form>
-
     <h3>Import Siswa (Dapodik)</h3>
-    <form onSubmit={async(e)=>{e.preventDefault(); if(!file||!yearId) return; try { const fd=new FormData(); fd.append('file',file); fd.append('schoolYearId',yearId); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); if(!res.ok) throw new Error(data.error||'Gagal import'); setMsg(`Import ${data.imported} siswa, rombel: ${(data.rombels||[]).join(', ')}`); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'grid',gap:8,maxWidth:520}}>
-      <label style={{margin:0}}>Tahun Ajaran
-        <select value={yearId} onChange={e=>setYearId(e.target.value)}>
-          <option value="">Pilih tahun ajaran</option>
-          {years.map((y:any)=><option key={y.id} value={y.id}>{y.label}</option>)}
-        </select>
-      </label>
+    <p><small>Tahun ajaran dibuat otomatis dari tanggal unduh di file Dapodik.</small></p>
+    <form onSubmit={async(e)=>{e.preventDefault(); if(!file) return; try { const fd=new FormData(); fd.append('file',file); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); if(!res.ok) throw new Error(data.error||'Gagal import'); setMsg(`Import ${data.imported} siswa. Rombel: ${(data.rombels||[]).join(', ')}. Tahun ajaran: ${data.schoolYear||'otomatis'}.`); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'grid',gap:8,maxWidth:520}}>
       <label style={{margin:0}}>File Dapodik (.xlsx)<input type="file" accept=".xlsx,.xls" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
       <div><button type="submit">Upload &amp; Import</button></div>
     </form>
@@ -249,7 +236,6 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
     </table>}
   </div>
 }
-
 
 
 

@@ -4,7 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { and, eq, inArray } from 'drizzle-orm'
 import { getDb, users, schools, sessions, schoolYears, semesters, classes, classTeachers, students, classStudents, subjects, classSubjects, tps, classTps, grades, reportNotes } from '../db'
 import { hashPassword, verifyPassword, newId } from '../lib/auth'
-import { parseDapodik } from '../lib/dapodik'
+import { parseDapodik, schoolYearLabelFromDate } from '../lib/dapodik'
 import { buildDescription, calcTotalRank } from '../lib/grade'
 
 export type Env = { DB: D1Database; LICENSE_CODES?: string }
@@ -138,9 +138,12 @@ app.delete('/api/school-years/:id', async (c) => {
     await deleteInChunks(classIds, (chunk) => db.delete(classSubjects).where(inArray(classSubjects.classId, chunk)))
     await deleteInChunks(classIds, (chunk) => db.delete(classTeachers).where(inArray(classTeachers.classId, chunk)))
     await deleteInChunks(classIds, (chunk) => db.delete(classStudents).where(inArray(classStudents.classId, chunk)))
+    await deleteInChunks(classIds, (chunk) => db.delete(sessions).where(inArray(sessions.classId, chunk)))
     await deleteInChunks(classIds, (chunk) => db.delete(classes).where(inArray(classes.id, chunk)))
   }
   await deleteInChunks(semIds, (chunk) => db.delete(semesters).where(inArray(semesters.id, chunk)))
+  // detach/delete students that belong to this school year
+  await db.delete(students).where(and(eq(students.schoolId, u.schoolId), eq(students.schoolYearId, id)))
   await db.delete(schoolYears).where(eq(schoolYears.id,id))
   return c.json({ok:true})
 })
@@ -149,13 +152,28 @@ app.post('/api/import/students', async (c) => {
   const u=needAdmin(c); const db=getDb(c.env.DB)
   const form = await c.req.formData()
   const file = form.get('file') as File | null
-  const schoolYearId = String(form.get('schoolYearId')||'')
-  if (!file || !schoolYearId) return c.json({error:'File dan tahun ajaran wajib'},400)
+  let schoolYearId = String(form.get('schoolYearId')||'')
+  if (!file) return c.json({error:'File wajib'},400)
   const buf = await file.arrayBuffer()
   let parsed; try { parsed = parseDapodik(buf) } catch(e:any) { return c.json({error: e.message||'Format tidak dikenal'},400) }
-  // ensure school year belongs to school
-  const sy = (await db.select().from(schoolYears).where(and(eq(schoolYears.id,schoolYearId), eq(schoolYears.schoolId,u.schoolId))).limit(1))[0]
-  if (!sy) return c.json({error:'Tahun ajaran tidak ditemukan'},400)
+  // auto-detect/create school year when not provided
+  let sy: any = null
+  if (schoolYearId) {
+    sy = (await db.select().from(schoolYears).where(and(eq(schoolYears.id,schoolYearId), eq(schoolYears.schoolId,u.schoolId))).limit(1))[0]
+    if (!sy) return c.json({error:'Tahun ajaran tidak ditemukan'},400)
+  } else {
+    const label = schoolYearLabelFromDate(parsed.downloadedAt)
+    sy = (await db.select().from(schoolYears).where(and(eq(schoolYears.schoolId,u.schoolId), eq(schoolYears.label, label))).limit(1))[0]
+    if (!sy) {
+      const id = newId()
+      await db.insert(schoolYears).values({ id, schoolId: u.schoolId, label, active:true })
+      for (const name of ['Ganjil','Genap'] as const) {
+        await db.insert(semesters).values({ id: newId(), schoolYearId: id, name, reportDate: null })
+      }
+      sy = { id, schoolId: u.schoolId, label }
+    }
+    schoolYearId = sy.id
+  }
   // create classes per rombel
   const rombelMap = new Map<string,string>()
   for (const r of parsed.rombels) {
@@ -214,7 +232,7 @@ app.post('/api/import/students', async (c) => {
       }
     }
   }
-  return c.json({ ok:true, imported:count, created, updated, markedMutasi, rombels:parsed.rombels })
+  return c.json({ ok:true, imported:count, created, updated, markedMutasi, rombels:parsed.rombels, schoolYear: sy.label, schoolYearId })
 })
 
 app.get('/api/classes', async (c) => {
@@ -526,6 +544,7 @@ app.get('/api/print/rapor/:classId/:classStudentId', async (c) => {
   </body></html>`
   return c.html(html)
 })
+
 
 
 
