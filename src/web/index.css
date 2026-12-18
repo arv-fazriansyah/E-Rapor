@@ -1,6 +1,20 @@
-﻿/* minimal */
-body { margin: 8px; font-family: sans-serif; }
-table { border-collapse: collapse; }
-th, td { border: 1px solid #000; padding: 4px; vertical-align: top; }
-label { display: block; margin: 6px 0; }
-input, select, button { font: inherit; }
+﻿/* v1: polosan, tapi rapi */
+body { margin: 0; font-family: Tahoma, Geneva, Verdana, sans-serif; font-size: 14px; line-height: 1.4; color: #111; background: #fff; }
+*, *::before, *::after { box-sizing: border-box; }
+h1,h2,h3 { margin: 0 0 10px; line-height: 1.2; }
+h1 { font-size: 20px; }
+h2 { font-size: 18px; margin-top: 4px; }
+h3 { font-size: 15px; margin-top: 16px; }
+p { margin: 0 0 10px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #d0d0d0; padding: 6px 8px; text-align: left; vertical-align: top; }
+th { background: #f5f5f5; }
+input, select, button, textarea { font: inherit; padding: 5px 8px; border: 1px solid #d0d0d0; }
+input[type="file"] { padding: 3px 0; }
+::placeholder { color: #a3a3a3; opacity: 1; }
+button { cursor: pointer; }
+label { display: block; margin: 0 0 8px; }
+label input, label select, label textarea { display: block; width: 100%; max-width: 420px; margin-top: 4px; }
+hr { border: 0; border-top: 1px solid #d0d0d0; margin: 12px 0; }
+code { background: #f5f5f5; padding: 1px 4px; }
+

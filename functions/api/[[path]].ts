@@ -1,4 +1,3 @@
-import { handle } from 'hono/cloudflare-pages'
 import { app } from '../../src/api/app'
 
-export const onRequest = handle(app)
+export const onRequest: PagesFunction = (context) => app.fetch(context.request, context.env, context as any)

@@ -57,10 +57,13 @@ app.post('/api/auth/register-admin', async (c) => {
   const codes = (c.env.LICENSE_CODES || 'RAPOR-DEMO-2026').split(',').map((s:string)=>s.trim()).filter(Boolean)
   if (!codes.includes(body.licenseCode)) return c.json({ error: 'Kode lisensi tidak valid' }, 400)
   const db = getDb(c.env.DB)
-  const exists = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
-  if (exists[0]) return c.json({ error: 'Email sudah terdaftar' }, 400)
+  const npsn = String(body.npsn || '').trim()
+  if (npsn) {
+    const schoolExists = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
+    if (schoolExists) return c.json({ error: 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' }, 409)
+  }
   const now = new Date().toISOString(); const schoolId=newId(); const userId=newId(); const sessionId=newId()
-  await db.insert(schools).values({ id: schoolId, name: body.schoolName || 'Sekolah', licenseCode: body.licenseCode, status: 'active', createdAt: now })
+  await db.insert(schools).values({ id: schoolId, name: body.schoolName || 'Sekolah', npsn: body.npsn || null, email: body.schoolEmail || null, address: body.address || null, village: body.village || null, district: body.district || null, regency: body.regency || null, licenseCode: body.licenseCode, status: 'active', createdAt: now })
   await db.insert(users).values({ id: userId, schoolId, role: 'admin', name: body.name, email: body.email, passwordHash: await hashPassword(body.password), nip: body.nip || null, createdAt: now })
   await db.insert(sessions).values({ id: sessionId, userId, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
   setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
@@ -95,15 +98,17 @@ app.post('/api/auth/logout', async (c) => {
 })
 
 app.get('/api/school-lookup', async (c) => {
-  needAdmin(c)
   const npsn = (c.req.query('npsn') || '').trim()
   if (!npsn) return c.json({ error: 'NPSN wajib' }, 400)
+  const db = getDb(c.env.DB)
+  const existing = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
+  if (existing) return c.json({ error: 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' }, 409)
   try {
     const res = await fetch(`https://api.data.belajar.id/data-portal-backend/v1/master-data/satuan-pendidikan/details/${encodeURIComponent(npsn)}`)
-    if (!res.ok) return c.json({ error: 'Data sekolah tidak ditemukan' }, 404)
+    if (!res.ok) return c.json({ error: 'Sekolah tidak terdaftar / NPSN tidak ditemukan' }, 404)
     const data = await res.json() as any
     const s = data?.satuanPendidikan || data?.data?.satuanPendidikan
-    if (!s || !s.nama) return c.json({ error: 'Data sekolah tidak ditemukan' }, 404)
+    if (!s || !s.nama) return c.json({ error: 'Sekolah tidak terdaftar / NPSN tidak ditemukan' }, 404)
     return c.json({
       name: s.nama || '',
       npsn: s.npsn || npsn,
