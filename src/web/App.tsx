@@ -50,8 +50,9 @@ export default function App() {
 
   if (!user) return <Auth onDone={refresh} />
 
+  const activePage = (user.role === 'admin' && page === 'home') ? 'school' : page
   const NavBtn = ({ id, label }: { id: string; label: string }) => (
-    <div><button onClick={() => setPage(id)} style={{ width: '100%', textAlign: 'left', padding: 6, marginBottom: 4, fontWeight: page===id ? 'bold' : 'normal' }}>{label}</button></div>
+    <div><button onClick={() => setPage(id)} style={{ width: '100%', textAlign: 'left', padding: 6, marginBottom: 4, fontWeight: activePage===id ? 'bold' : 'normal' }}>{label}</button></div>
   )
 
   return (
@@ -73,7 +74,7 @@ export default function App() {
         <main style={{ flex: 1, padding: 16, minWidth: 0 }}>
           {msg && <p><b>{msg}</b></p>}
 
-          {page === 'home' && <div>
+          {activePage === 'home' && <div>
             <h2>Home</h2>
             <p>Alur:</p>
             <ol>
@@ -86,11 +87,11 @@ export default function App() {
             <p>Status: {years.length} tahun ajaran, {classes.length} kelas.</p>
           </div>}
 
-          {page === 'school' && user.role === 'admin' && <SchoolForm school={school} onSaved={async()=>{setMsg('Tersimpan'); await refresh()}} />}
-          {page === 'admin' && user.role === 'admin' && <AdminPanel years={years} sems={sems} onDone={async()=>{setMsg('OK'); await refresh()}} />}
-          {page === 'classes' && <ClassesPage user={user} classes={classes} years={years} sems={sems} onPick={async (c:any)=>{await loadClass(c); setPage('classDetail')}} onRefresh={refresh} />}
-          {page === 'classDetail' && selectedClass && <ClassDetail cls={selectedClass} students={students} subjects={subjects} sems={sems} years={years} onSetup={async()=>{await api(`/api/classes/${selectedClass.id}/subjects/setup`,{method:'POST',body:JSON.stringify({kkm:60})}); await loadClass(selectedClass); setMsg('Mapel default dibuat')}} onReload={()=>loadClass(selectedClass)} />}
-          {page === 'grades' && <GradesPage classes={classes} sems={sems} years={years} semesterId={semesterId} setSemesterId={setSemesterId} selectedClass={selectedClass} setSelectedClass={setSelectedClass} subjects={subjects} gradeRows={gradeRows} onLoadClass={async (c:any)=>{setSelectedClass(c); await loadClass(c); if(semesterId) await loadGrades(c.id, semesterId)}} onLoadGrades={loadGrades} onSave={async (p:any)=>{await api('/api/grades',{method:'PUT',body:JSON.stringify(p)}); if(selectedClass&&semesterId) await loadGrades(selectedClass.id, semesterId)}} />}
+          {activePage === 'school' && user.role === 'admin' && <SchoolForm school={school} onSaved={async()=>{setMsg('Tersimpan'); await refresh()}} />}
+          {activePage === 'admin' && user.role === 'admin' && <AdminPanel years={years} sems={sems} onDone={async()=>{setMsg('OK'); await refresh()}} />}
+          {activePage === 'classes' && <ClassesPage user={user} classes={classes} years={years} sems={sems} onPick={async (c:any)=>{await loadClass(c); setPage('classDetail')}} onRefresh={refresh} />}
+          {activePage === 'classDetail' && selectedClass && <ClassDetail cls={selectedClass} students={students} subjects={subjects} sems={sems} years={years} onSetup={async()=>{await api(`/api/classes/${selectedClass.id}/subjects/setup`,{method:'POST',body:JSON.stringify({kkm:60})}); await loadClass(selectedClass); setMsg('Mapel default dibuat')}} onReload={()=>loadClass(selectedClass)} />}
+          {activePage === 'grades' && <GradesPage classes={classes} sems={sems} years={years} semesterId={semesterId} setSemesterId={setSemesterId} selectedClass={selectedClass} setSelectedClass={setSelectedClass} subjects={subjects} gradeRows={gradeRows} onLoadClass={async (c:any)=>{setSelectedClass(c); await loadClass(c); if(semesterId) await loadGrades(c.id, semesterId)}} onLoadGrades={loadGrades} onSave={async (p:any)=>{await api('/api/grades',{method:'PUT',body:JSON.stringify(p)}); if(selectedClass&&semesterId) await loadGrades(selectedClass.id, semesterId)}} />}
         </main>
       </div>
     </div>
