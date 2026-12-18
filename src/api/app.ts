@@ -174,23 +174,35 @@ app.post('/api/import/students', async (c) => {
     }
     schoolYearId = sy.id
   }
-  // create classes per rombel
-  const rombelMap = new Map<string,string>()
+  // create classes per rombel (preload existing)
+  const existingClasses = await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId)))
+  const rombelMap = new Map<string,string>(existingClasses.map((x:any)=>[x.rombel, x.id]))
   for (const r of parsed.rombels) {
-    const existing = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId), eq(classes.rombel,r))).limit(1))[0]
-    if (existing) { rombelMap.set(r, existing.id); continue }
+    if (rombelMap.has(r)) continue
     const gradeLevel = (r.match(/Kelas\s+(\d+|I|II|III|IV|V|VI)/i)?.[1] || 'V').toUpperCase()
     const gradeRoman = ({'1':'I','2':'II','3':'III','4':'IV','5':'V','6':'VI'} as any)[gradeLevel] || gradeLevel
     const id=newId(); rombelMap.set(r,id)
     await db.insert(classes).values({ id, schoolId:u.schoolId, schoolYearId, rombel:r, gradeLevel:gradeRoman, phase:phaseOf(gradeRoman), token: Math.random().toString(36).slice(2,8).toUpperCase() })
   }
+
+  // preload students + class links for fast upsert
+  const allStudents = await db.select().from(students).where(eq(students.schoolId,u.schoolId))
+  const byNisn = new Map<string, any>()
+  const byNis = new Map<string, any>()
+  for (const s of allStudents as any[]) { if (s.nisn) byNisn.set(s.nisn, s); if (s.nis) byNis.set(s.nis, s) }
+  const yearClassIds = Array.from(rombelMap.values())
+  const allLinks = yearClassIds.length ? await db.select().from(classStudents).where(inArray(classStudents.classId, yearClassIds)) : []
+  const linkByClassStudent = new Map<string, any>() // key: classId::studentId
+  const linksByStudent = new Map<string, any[]>()
+  for (const l of allLinks as any[]) {
+    linkByClassStudent.set(l.classId + '::' + l.studentId, l)
+    const arr = linksByStudent.get(l.studentId) || []; arr.push(l); linksByStudent.set(l.studentId, arr)
+  }
+
   let count=0, created=0, updated=0
   const seenStudentIds = new Set<string>()
   for (const row of parsed.rows) {
-    // upsert by NISN then NIS (NIPD) within school
-    let existing = null as any
-    if (row.nisn) existing = (await db.select().from(students).where(and(eq(students.schoolId,u.schoolId), eq(students.nisn, row.nisn))).limit(1))[0] || null
-    if (!existing && row.nis) existing = (await db.select().from(students).where(and(eq(students.schoolId,u.schoolId), eq(students.nis, row.nis))).limit(1))[0] || null
+    let existing = (row.nisn && byNisn.get(row.nisn)) || (row.nis && byNis.get(row.nis)) || null
     const payload = { schoolId:u.schoolId, schoolYearId, nis:row.nis, nisn:row.nisn, name:row.name, gender:row.jk, birthPlace:row.birthPlace, birthDate:row.birthDate, religion:row.religion, address:row.address, rt:row.rt, rw:row.rw, hamlet:row.hamlet, village:row.village, district:row.district, fatherName:row.fatherName, motherName:row.motherName, fatherJob:row.fatherJob, motherJob:row.motherJob, rombelSource:row.rombel }
     let studentId = ''
     if (existing) {
@@ -200,36 +212,35 @@ app.post('/api/import/students', async (c) => {
     } else {
       studentId = newId()
       await db.insert(students).values({ id: studentId, ...payload })
+      const s = { id: studentId, ...payload }
+      if (s.nisn) byNisn.set(s.nisn, s); if (s.nis) byNis.set(s.nis, s)
       created++
     }
     seenStudentIds.add(studentId)
     const classId = rombelMap.get(row.rombel)
     if (classId) {
-      const cs = (await db.select().from(classStudents).where(and(eq(classStudents.classId,classId), eq(classStudents.studentId,studentId))).limit(1))[0]
+      const cs = linkByClassStudent.get(classId + '::' + studentId)
       if (cs) {
-        await db.update(classStudents).set({ status:'aktif', leftAt: null }).where(eq(classStudents.id, cs.id))
+        if (cs.status !== 'aktif' || cs.leftAt) await db.update(classStudents).set({ status:'aktif', leftAt: null }).where(eq(classStudents.id, cs.id))
+        cs.status = 'aktif'; cs.leftAt = null
       } else {
-        // if student existed in another class same school year, mark old as mutasi
-        const yearClassIds = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId)))).map(x=>x.id)
-        if (yearClassIds.length) {
-          const oldLinks = await db.select().from(classStudents).where(and(eq(classStudents.studentId,studentId), inArray(classStudents.classId, yearClassIds)))
-          for (const ol of oldLinks) await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, ol.id))
-        }
-        await db.insert(classStudents).values({ id:newId(), classId, studentId, absentS:0, absentI:0, absentA:0, status:'aktif', leftAt:null })
+        const oldLinks = (linksByStudent.get(studentId) || []).filter((ol:any) => ol.classId !== classId && ol.status === 'aktif')
+        for (const ol of oldLinks) { await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, ol.id)); ol.status='mutasi' }
+        const newLink = { id:newId(), classId, studentId, absentS:0, absentI:0, absentA:0, status:'aktif', leftAt:null }
+        await db.insert(classStudents).values(newLink)
+        linkByClassStudent.set(classId + '::' + studentId, newLink)
+        const arr = linksByStudent.get(studentId) || []; arr.push(newLink); linksByStudent.set(studentId, arr)
       }
     }
     count++
   }
   // students in this school year but not in file -> mark mutasi (not deleted)
-  const yearClassIdsAll = (await db.select().from(classes).where(and(eq(classes.schoolId,u.schoolId), eq(classes.schoolYearId,schoolYearId)))).map(x=>x.id)
   let markedMutasi = 0
-  if (yearClassIdsAll.length) {
-    const links = await db.select().from(classStudents).where(inArray(classStudents.classId, yearClassIdsAll))
-    for (const link of links) {
-      if (!seenStudentIds.has(link.studentId) && link.status === 'aktif') {
-        await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, link.id))
-        markedMutasi++
-      }
+  for (const link of allLinks as any[]) {
+    if (!seenStudentIds.has(link.studentId) && link.status === 'aktif') {
+      await db.update(classStudents).set({ status:'mutasi', leftAt: new Date().toISOString() }).where(eq(classStudents.id, link.id))
+      link.status = 'mutasi'
+      markedMutasi++
     }
   }
   return c.json({ ok:true, imported:count, created, updated, markedMutasi, rombels:parsed.rombels, schoolYear: sy.label, schoolYearId })
