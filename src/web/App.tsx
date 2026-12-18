@@ -135,7 +135,7 @@ function SchoolForm({ school, onSaved }: any) {
   useEffect(()=>setF(school||{}),[school])
   const set=(k:string,v:string)=>setF((s:any)=>({...s,[k]:v}))
   return <form onSubmit={async(e)=>{e.preventDefault(); await api('/api/school',{method:'PUT',body:JSON.stringify(f)}); onSaved()}}>
-    <h2>1. Identitas Sekolah</h2>
+    <h2>Identitas Sekolah</h2>
     {['name','npsn','email','address','village','district','regency','principalName','principalNip'].map(k=>(
       <p key={k}><label>{k}<br/><input value={f[k]||''} onChange={e=>set(k,e.target.value)} style={{width:'100%',maxWidth:500}}/></label></p>
     ))}
@@ -222,6 +222,7 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
     </table>}
   </div>
 }
+
 
 
 
