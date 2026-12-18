@@ -21,6 +21,7 @@ export default function App() {
   const [subjects, setSubjects] = useState<any[]>([])
   const [gradeRows, setGradeRows] = useState<any[]>([])
   const [semesterId, setSemesterId] = useState('')
+  const [authChecked, setAuthChecked] = useState(false)
 
   async function refresh() {
     try {
@@ -29,7 +30,11 @@ export default function App() {
       const y: any = await api('/api/school-years'); setYears(y.years||[]); setSems(y.semesters||[])
       const cls: any = await api('/api/classes'); setClasses(cls.classes||[])
       setPage(p => (p==='home' && me.user?.role==='admin') ? 'school' : p)
-    } catch { setUser(null) }
+    } catch {
+      setUser(null); setSchool(null)
+    } finally {
+      setAuthChecked(true)
+    }
   }
   useEffect(() => { refresh() }, [])
 
@@ -46,8 +51,9 @@ export default function App() {
     setGradeRows(g.students || []); setSubjects(g.subjects || [])
   }
 
-  async function doLogout() { await api('/api/auth/logout', { method: 'POST' }); setUser(null); setPage('home') }
+  async function doLogout() { await api('/api/auth/logout', { method: 'POST' }); setUser(null); setSchool(null); setPage('home') }
 
+  if (!authChecked) return <main style={{fontFamily:'sans-serif',padding:16}}><p>Memuat...</p></main>
   if (!user) return <Auth onDone={refresh} />
 
   const activePage = (user.role === 'admin' && page === 'home') ? 'school' : page
