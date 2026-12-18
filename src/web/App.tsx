@@ -62,13 +62,14 @@ export default function App() {
   )
 
   return (
-    <div style={{ fontFamily: 'sans-serif', minHeight: '100vh' }}>
-      <div style={{ padding: '10px 16px', borderBottom: '1px solid #ccc' }}>
-        <b>Rapor Web (v1)</b> - {school?.name || '-'} {school?.npsn ? `(NPSN ${school.npsn})` : ''} | Login: {user.name} ({user.role})
+    <div style={{ minHeight: '100vh' }}>
+      <div style={{ padding: '12px 20px', borderBottom: '1px solid #ccc', background: '#fafafa', display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
+        <div><b>Rapor Web</b>{school?.name ? ` - ${school.name}` : ''}{school?.npsn ? ` (NPSN ${school.npsn})` : ''}</div>
+        <div>Login: {user.name} ({user.role})</div>
       </div>
-      <div style={{ display: 'flex', minHeight: 'calc(100vh - 48px)' }}>
-        <aside style={{ width: 220, borderRight: '1px solid #ccc', padding: 12, boxSizing: 'border-box' }}>
-          <div style={{ marginBottom: 8 }}><b>Menu</b></div>
+      <div style={{ display: 'flex', minHeight: 'calc(100vh - 49px)' }}>
+        <aside style={{ width: 220, borderRight: '1px solid #ccc', padding: 16, boxSizing: 'border-box', background:'#fcfcfc' }}>
+          <div style={{ marginBottom: 10, fontSize:12, color:'#555', textTransform:'uppercase', letterSpacing:0.5 }}>Menu</div>
           {user.role !== 'admin' && <NavBtn id="home" label="Home" />}
           {user.role === 'admin' && <NavBtn id="school" label="Data Sekolah" />}
           {user.role === 'admin' && <NavBtn id="admin" label="Data Siswa" />}
@@ -77,7 +78,7 @@ export default function App() {
           <hr />
           <div><button onClick={doLogout} style={{ width: '100%', textAlign: 'left', padding: 6 }}>Logout</button></div>
         </aside>
-        <main style={{ flex: 1, padding: 16, minWidth: 0 }}>
+        <main style={{ flex: 1, padding: 20, minWidth: 0, maxWidth: 1100 }}>
           {msg && <p><b>{msg}</b></p>}
 
           {activePage === 'home' && <div>
@@ -95,7 +96,7 @@ export default function App() {
 
           {activePage === 'school' && user.role === 'admin' && <SchoolForm school={school} onSaved={async()=>{setMsg('Tersimpan'); await refresh()}} />}
           {activePage === 'admin' && user.role === 'admin' && <AdminPanel years={years} sems={sems} onDone={async()=>{setMsg('OK'); await refresh()}} />}
-          {activePage === 'classes' && <ClassesPage user={user} classes={classes} years={years} sems={sems} onPick={async (c:any)=>{await loadClass(c); setPage('classDetail')}} onRefresh={refresh} />}
+          {activePage === 'classes' && <ClassesPage user={user} classes={classes} onPick={async (c:any)=>{await loadClass(c); setPage('classDetail')}} />}
           {activePage === 'classDetail' && selectedClass && <ClassDetail cls={selectedClass} students={students} subjects={subjects} sems={sems} years={years} onSetup={async()=>{await api(`/api/classes/${selectedClass.id}/subjects/setup`,{method:'POST',body:JSON.stringify({kkm:60})}); await loadClass(selectedClass); setMsg('Mapel default dibuat')}} onReload={()=>loadClass(selectedClass)} />}
           {activePage === 'grades' && <GradesPage classes={classes} sems={sems} years={years} semesterId={semesterId} setSemesterId={setSemesterId} selectedClass={selectedClass} setSelectedClass={setSelectedClass} subjects={subjects} gradeRows={gradeRows} onLoadClass={async (c:any)=>{setSelectedClass(c); await loadClass(c); if(semesterId) await loadGrades(c.id, semesterId)}} onLoadGrades={loadGrades} onSave={async (p:any)=>{await api('/api/grades',{method:'PUT',body:JSON.stringify(p)}); if(selectedClass&&semesterId) await loadGrades(selectedClass.id, semesterId)}} />}
         </main>
@@ -141,12 +142,19 @@ function SchoolForm({ school, onSaved }: any) {
   const [f,setF]=useState<any>(school||{})
   useEffect(()=>setF(school||{}),[school])
   const set=(k:string,v:string)=>setF((s:any)=>({...s,[k]:v}))
+  const fields: [string,string][] = [
+    ['name','Nama Sekolah'],['npsn','NPSN'],['email','Email'],['address','Alamat'],
+    ['village','Desa/Kelurahan'],['district','Kecamatan'],['regency','Kabupaten/Kota'],
+    ['principalName','Nama Kepala Sekolah'],['principalNip','NIP Kepala Sekolah'],
+  ]
   return <form onSubmit={async(e)=>{e.preventDefault(); await api('/api/school',{method:'PUT',body:JSON.stringify(f)}); onSaved()}}>
     <h2>Identitas Sekolah</h2>
-    {['name','npsn','email','address','village','district','regency','principalName','principalNip'].map(k=>(
-      <p key={k}><label>{k}<br/><input value={f[k]||''} onChange={e=>set(k,e.target.value)} style={{width:'100%',maxWidth:500}}/></label></p>
-    ))}
-    <button type="submit">Simpan</button>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(260px, 1fr))',gap:'0 16px',maxWidth:900}}>
+      {fields.map(([k,label])=>(
+        <label key={k}>{label}<input value={f[k]||''} onChange={e=>set(k,e.target.value)} /></label>
+      ))}
+    </div>
+    <div style={{marginTop:12}}><button type="submit">Simpan</button></div>
   </form>
 }
 
@@ -156,37 +164,44 @@ function AdminPanel({ years, sems, onDone }: any) {
   const [file,setFile]=useState<File|null>(null)
   const [msg,setMsg]=useState('')
   return <div>
-    <h2>Admin</h2>
-    <h3>Buat Tahun Ajaran</h3>
-    <form onSubmit={async(e)=>{e.preventDefault(); try { await api('/api/school-years',{method:'POST',body:JSON.stringify({label})}); setMsg('Tahun ajaran dibuat'); onDone() } catch(err:any){ setMsg(err.message) } }}>
-      <label>Tahun Ajaran <input value={label} onChange={e=>setLabel(e.target.value)}/></label> <button type="submit">Buat</button>
+    <h2>Data Siswa</h2>
+
+    <h3>Tahun Ajaran</h3>
+    <form onSubmit={async(e)=>{e.preventDefault(); try { await api('/api/school-years',{method:'POST',body:JSON.stringify({label})}); setMsg('Tahun ajaran dibuat'); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'flex',gap:8,alignItems:'end',flexWrap:'wrap',marginBottom:12}}>
+      <label style={{margin:0}}>Tahun Ajaran<input value={label} onChange={e=>setLabel(e.target.value)} style={{maxWidth:180}}/></label>
+      <button type="submit">Buat</button>
     </form>
-    <h3>Import Siswa Dapodik</h3>
-    <form onSubmit={async(e)=>{e.preventDefault(); if(!file||!yearId) return; try { const fd=new FormData(); fd.append('file',file); fd.append('schoolYearId',yearId); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); if(!res.ok) throw new Error(data.error||'Gagal import'); setMsg(`Import ${data.imported} siswa, rombel: ${(data.rombels||[]).join(', ')}`); onDone() } catch(err:any){ setMsg(err.message) } }}>
-      <p><label>Tahun Ajaran <select value={yearId} onChange={e=>setYearId(e.target.value)}><option value="">Pilih</option>{years.map((y:any)=><option key={y.id} value={y.id}>{y.label}</option>)}</select></label></p>
-      <p><input type="file" accept=".xlsx,.xls" onChange={e=>setFile(e.target.files?.[0]||null)}/></p>
-      <button type="submit">Upload & Import</button>
+
+    <h3>Import Siswa (Dapodik)</h3>
+    <form onSubmit={async(e)=>{e.preventDefault(); if(!file||!yearId) return; try { const fd=new FormData(); fd.append('file',file); fd.append('schoolYearId',yearId); const res=await fetch('/api/import/students',{method:'POST',body:fd,credentials:'include'}); const data:any=await res.json(); if(!res.ok) throw new Error(data.error||'Gagal import'); setMsg(`Import ${data.imported} siswa, rombel: ${(data.rombels||[]).join(', ')}`); onDone() } catch(err:any){ setMsg(err.message) } }} style={{display:'grid',gap:8,maxWidth:520}}>
+      <label style={{margin:0}}>Tahun Ajaran
+        <select value={yearId} onChange={e=>setYearId(e.target.value)}>
+          <option value="">Pilih tahun ajaran</option>
+          {years.map((y:any)=><option key={y.id} value={y.id}>{y.label}</option>)}
+        </select>
+      </label>
+      <label style={{margin:0}}>File Dapodik (.xlsx)<input type="file" accept=".xlsx,.xls" onChange={e=>setFile(e.target.files?.[0]||null)}/></label>
+      <div><button type="submit">Upload &amp; Import</button></div>
     </form>
-    {msg && <p>{msg}</p>}
+    {msg && <p style={{marginTop:10}}><b>{msg}</b></p>}
+
     <h3>Daftar Tahun Ajaran</h3>
-    <ul>{years.map((y:any)=><li key={y.id}>{y.label} (ID: {y.id})  -  semester: {sems.filter((s:any)=>s.schoolYearId===y.id).map((s:any)=>`${s.name}${s.reportDate?` (${s.reportDate})`:''}`).join(', ')}</li>)}</ul>
+    <table>
+      <thead><tr><th>Tahun Ajaran</th><th>Semester</th><th>ID</th></tr></thead>
+      <tbody>{years.map((y:any)=><tr key={y.id}><td>{y.label}</td><td>{sems.filter((s:any)=>s.schoolYearId===y.id).map((s:any)=>`${s.name}${s.reportDate?` (${s.reportDate})`:''}`).join(', ')}</td><td><code>{y.id}</code></td></tr>)}</tbody>
+    </table>
   </div>
 }
 
-function ClassesPage({ user, classes, onPick, onRefresh }: any) {
-  const [token,setToken]=useState(''); const [msg,setMsg]=useState('')
+function ClassesPage({ user, classes, onPick }: any) {
   return <div>
-    <h2>Kelas</h2>
-    {user.role==='teacher' && <p><small>Untuk guru: minta token kelas dari admin, lalu klaim.</small></p>}
-    {msg && <p>{msg}</p>}
-    <table border={1} cellPadding={4} style={{borderCollapse:'collapse',width:'100%'}}>
-      <thead><tr><th>Rombel</th><th>Kelas</th><th>Fase</th><th>Token</th><th>Aksi</th></tr></thead>
+    <h2>Kelas / Rombel</h2>
+    {user.role==='admin' && <p><small>Bagikan token kelas ke wali kelas. Guru masuk lewat menu “Masuk dengan Token Kelas”.</small></p>}
+    <table>
+      <thead><tr><th>Rombel</th><th>Kelas</th><th>Fase</th><th>Token Kelas</th><th>Aksi</th></tr></thead>
       <tbody>{classes.map((c:any)=><tr key={c.id}>
-        <td>{c.rombel}</td><td>{c.gradeLevel}</td><td>{c.phase}</td><td>{user.role==='admin'?c.token:'(dari admin)'}</td>
-        <td>
-          <button onClick={()=>onPick(c)}>Buka</button>{' '}
-          {user.role==='teacher' && <span><input placeholder="token" value={token} onChange={e=>setToken(e.target.value)} style={{width:90}}/> <button onClick={async()=>{try{await api(`/api/classes/${c.id}/claim`,{method:'POST',body:JSON.stringify({token})}); setMsg('Kelas diklaim'); onRefresh()}catch(e:any){setMsg(e.message)}}}>Klaim</button></span>}
-        </td>
+        <td>{c.rombel}</td><td>{c.gradeLevel}</td><td>{c.phase}</td><td><code>{c.token}</code></td>
+        <td><button onClick={()=>onPick(c)}>Buka</button></td>
       </tr>)}</tbody>
     </table>
   </div>
