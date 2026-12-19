@@ -150,7 +150,7 @@ function Auth({ onDone }: { onDone: () => void }) {
   } catch(e:any){ setErr(e.message) } }
   const tabs: [typeof mode, string][] = [['login','Login Operator'],['register','Daftar Operator'],['class','Login Guru']]
   return <main style={{minHeight:'100vh',display:'flex',alignItems:'center',justifyContent:'center',padding:16,background:'#fafafa'}}>
-    <div style={{width:'100%',maxWidth:420,minHeight:500,border:'1px solid #d0d0d0',background:'#fff',padding:24,fontSize:13}}>
+    <div style={{width:'100%',maxWidth:420,minHeight:440,border:'1px solid #d0d0d0',background:'#fff',padding:24,fontSize:13}}>
       <div style={{marginBottom:20,textAlign:'center'}}>
         <h1 style={{margin:0,fontSize:22}}>E-Rapor</h1>
         <p style={{margin:'4px 0 0',color:'#555',fontSize:13}}>Sistem pengelolaan nilai dan rapor sekolah.</p>
@@ -163,13 +163,13 @@ function Auth({ onDone }: { onDone: () => void }) {
           }}>{label}</button>
         ))}
       </div>
-      {err && err !== 'Kode lisensi tidak valid' && err !== 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' && err !== 'Sekolah tidak terdaftar / NPSN tidak ditemukan' && <div style={{marginBottom:12,padding:'8px 10px',border:'1px solid #d99',background:'#fff5f5',color:'#a00',fontSize:13}}>{err}</div>}
+      {err && err !== 'Kode lisensi tidak valid' && err !== 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' && err !== 'Sekolah tidak terdaftar / NPSN tidak ditemukan' && err !== 'Isi NPSN dulu.' && <div style={{marginBottom:12,padding:'8px 10px',border:'1px solid #d99',background:'#fff5f5',color:'#a00',fontSize:13}}>{err}</div>}
       <form onSubmit={submit}>
         {mode==='register' && <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'0 10px'}}>
           <label><span style={{display:'inline-flex',alignItems:'center',gap:8}}>Kode Lisensi {err==='Kode lisensi tidak valid' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Tidak valid!</span>}</span><input value={f.licenseCode||''} onChange={e=>{set('licenseCode',e.target.value); if(err==='Kode lisensi tidak valid') setErr('')}} required placeholder="RAPOR-DEMO-2026"/></label>
-          <label><span style={{display:'inline-flex',alignItems:'center',gap:8}}>NPSN {npsnFound && !['Sekolah dengan NPSN ini sudah terdaftar. Silakan login.','Sekolah tidak terdaftar / NPSN tidak ditemukan'].includes(err) && <span style={{color:'#0a7',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Valid!</span>}{err==='Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Sudah terdaftar!</span>}{err==='Sekolah tidak terdaftar / NPSN tidak ditemukan' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>NPSN tidak ditemukan!</span>}</span>
+          <label><span style={{display:'inline-flex',alignItems:'center',gap:8}}>NPSN {npsnFound && !['Sekolah dengan NPSN ini sudah terdaftar. Silakan login.','Sekolah tidak terdaftar / NPSN tidak ditemukan','Isi NPSN dulu.'].includes(err) && <span style={{color:'#0a7',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Valid!</span>}{err==='Isi NPSN dulu.' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Isi NPSN dulu.</span>}{err==='Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>Sudah terdaftar!</span>}{err==='Sekolah tidak terdaftar / NPSN tidak ditemukan' && <span style={{color:'#c00',fontSize:12,fontWeight:400,fontStyle:'italic'}}>NPSN tidak ditemukan!</span>}</span>
             <div style={{display:'flex',gap:6,alignItems:'stretch',marginTop:4}}>
-              <input style={{flex:1,minWidth:0,marginTop:0,maxWidth:'none'}} value={f.npsn||''} onChange={e=>{set('npsn',e.target.value); setNpsnFound(false); if(err==='Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' || err==='Sekolah tidak terdaftar / NPSN tidak ditemukan') setErr('')}} required placeholder="NPSN"/>
+              <input style={{flex:1,minWidth:0,marginTop:0,maxWidth:'none'}} value={f.npsn||''} onChange={e=>{set('npsn',e.target.value); setNpsnFound(false); if(err==='Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' || err==='Sekolah tidak terdaftar / NPSN tidak ditemukan' || err==='Isi NPSN dulu.') setErr('')}} required placeholder="NPSN"/>
               <button type="button" onClick={lookupNpsn} disabled={looking} style={{whiteSpace:'nowrap',minWidth:64,padding:'5px 8px'}}>{looking?'Mengecek...':'Cek'}</button>
             </div>
           </label>
@@ -305,6 +305,12 @@ function GradesPage({ classes, sems, years, semesterId, setSemesterId, selectedC
     </table>}
   </div>
 }
+
+
+
+
+
+
 
 
 
