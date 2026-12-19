@@ -11,7 +11,10 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply rapor-web-db --local",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:api": "wrangler dev --config workers/rapor-api-rust/wrangler.toml --port 8790",
+    "dev:api:ts": "wrangler pages dev --port 8790 --d1 DB=rapor-web-db",
+    "build:api": "cargo install -q worker-build || echo worker-build-installed && cd workers/rapor-api-rust && worker-build --release"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

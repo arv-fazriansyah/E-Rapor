@@ -1,6 +1,7 @@
 ﻿pub mod http;
 pub mod auth;
 pub mod grades;
+pub mod dapodik;
 
 #[cfg(target_arch = "wasm32")]
 pub mod db;
@@ -32,6 +33,20 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/api/classes/:id/claim", routes::api::claim_class)
         .get_async("/api/classes/:id/students", routes::api::list_students)
         .put_async("/api/class-students/:id/status", routes::api::update_student_status)
+        .get_async("/api/classes/:id/subjects", routes::api::list_subjects)
+        .post_async("/api/classes/:id/subjects/setup", routes::api::setup_subjects)
+        .get_async("/api/classes/:id/grades", routes::api::list_grades)
+        .post_async("/api/grades", routes::api::upsert_grade)
+        .get_async("/api/classes/:id/notes", routes::api::list_notes)
+        .post_async("/api/notes", routes::api::upsert_note)
+        .post_async("/api/classes/:id/generate-notes", routes::api::generate_notes)
+        .get_async("/api/classes/:id/tps", routes::api::list_tps)
+        .post_async("/api/classes/:id/tps/seed", routes::api::seed_tps)
+        .post_async("/api/classes/:id/tps", routes::api::create_tp)
+        .put_async("/api/tps/:id", routes::api::update_tp)
+        .post_async("/api/import/students", routes::api::import_students)
+        .get_async("/api/print/rekap/:classId", routes::api::print_rekap)
+        .get_async("/api/print/rapor/:classId/:classStudentId", routes::api::print_rapor)
         .run(req, env)
         .await
         .or_else(|e| {
@@ -43,3 +58,4 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             }
         })
 }
+
