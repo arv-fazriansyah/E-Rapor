@@ -1,5 +1,6 @@
 ﻿pub mod http;
 pub mod auth;
+pub mod grades;
 
 #[cfg(target_arch = "wasm32")]
 pub mod db;
@@ -27,6 +28,10 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/api/school-years", routes::api::create_school_year)
         .get_async("/api/school-years", routes::api::list_school_years)
         .delete_async("/api/school-years/:id", routes::api::delete_school_year)
+        .get_async("/api/classes", routes::api::list_classes)
+        .post_async("/api/classes/:id/claim", routes::api::claim_class)
+        .get_async("/api/classes/:id/students", routes::api::list_students)
+        .put_async("/api/class-students/:id/status", routes::api::update_student_status)
         .run(req, env)
         .await
         .or_else(|e| {
