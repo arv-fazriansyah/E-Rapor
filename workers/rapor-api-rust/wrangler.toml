@@ -1,0 +1,12 @@
+﻿name = "rapor-api-rust"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+
+[build]
+command = "cargo install -q worker-build@0.7.5 && worker-build --release"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rapor-web-db"
+database_id = "local-dev"
+migrations_dir = "../../drizzle/migrations"
