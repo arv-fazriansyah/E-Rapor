@@ -58,13 +58,14 @@ app.post('/api/auth/register-admin', async (c) => {
   if (!codes.includes(body.licenseCode)) return c.json({ error: 'Kode lisensi tidak valid' }, 400)
   const db = getDb(c.env.DB)
   const npsn = String(body.npsn || '').trim()
-  if (npsn) {
-    const schoolExists = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
-    if (schoolExists) return c.json({ error: 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' }, 409)
-  }
+  if (!npsn) return c.json({ error: 'NPSN wajib' }, 400)
+  const schoolExists = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
+  if (schoolExists) return c.json({ error: 'Sekolah dengan NPSN ini sudah terdaftar. Silakan login.' }, 409)
   const now = new Date().toISOString(); const schoolId=newId(); const userId=newId(); const sessionId=newId()
-  await db.insert(schools).values({ id: schoolId, name: body.schoolName || 'Sekolah', npsn: body.npsn || null, email: body.schoolEmail || null, address: body.address || null, village: body.village || null, district: body.district || null, regency: body.regency || null, licenseCode: body.licenseCode, status: 'active', createdAt: now })
-  await db.insert(users).values({ id: userId, schoolId, role: 'admin', name: body.name, email: body.email, passwordHash: await hashPassword(body.password), nip: body.nip || null, createdAt: now })
+  const email = body.email?.trim() || (npsn.toLowerCase() + '@npsn.local')
+  const name = body.name?.trim() || 'Operator'
+  await db.insert(schools).values({ id: schoolId, name: body.schoolName || 'Sekolah', npsn, email: body.schoolEmail || null, address: body.address || null, village: body.village || null, district: body.district || null, regency: body.regency || null, licenseCode: body.licenseCode, status: 'active', createdAt: now })
+  await db.insert(users).values({ id: userId, schoolId, role: 'admin', name, email, passwordHash: await hashPassword(body.password), nip: body.nip || null, createdAt: now })
   await db.insert(sessions).values({ id: sessionId, userId, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
   setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
   return c.json({ ok: true })
@@ -84,12 +85,32 @@ app.post('/api/auth/class-login', async (c) => {
 app.post('/api/auth/login', async (c) => {
   const body = await c.req.json<any>()
   const db = getDb(c.env.DB)
-  const rows = await db.select().from(users).where(eq(users.email, body.email)).limit(1)
-  const u = rows[0]
-  if (!u || !(await verifyPassword(body.password, u.passwordHash))) return c.json({ error: 'Email/password salah' }, 401)
-  const sessionId = newId()
-  await db.insert(sessions).values({ id: sessionId, userId: u.id, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
+  let user: any
+  const npsn = String(body.npsn || '').trim()
+  if (npsn) {
+    const school = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
+    if (school) user = (await db.select().from(users).where(and(eq(users.schoolId, school.id), eq(users.role, 'admin'))).limit(1))[0]
+  } else if (body.email) {
+    user = (await db.select().from(users).where(eq(users.email, body.email)).limit(1))[0]
+  }
+  if (!user || !(await verifyPassword(body.password, user.passwordHash))) return c.json({ error: 'NPSN/password salah' }, 401)
+  const sessionId = newId(); await db.insert(sessions).values({ id: sessionId, userId: user.id, expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() })
   setCookie(c, 'sid', sessionId, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 7 * 86400 })
+  return c.json({ ok: true })
+})
+app.post('/api/auth/reset-password', async (c) => {
+  const body = await c.req.json<any>()
+  const npsn = String(body.npsn || '').trim()
+  const licenseCode = String(body.licenseCode || '').trim()
+  const newPassword = String(body.newPassword || '')
+  if (!npsn || !licenseCode || !newPassword) return c.json({ error: 'NPSN, kode lisensi, dan password baru wajib diisi' }, 400)
+  const db = getDb(c.env.DB)
+  const school = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
+  if (!school) return c.json({ error: 'NPSN tidak ditemukan' }, 404)
+  if (school.licenseCode !== licenseCode) return c.json({ error: 'Kode lisensi tidak valid' }, 400)
+  const user = (await db.select().from(users).where(and(eq(users.schoolId, school.id), eq(users.role, 'admin'))).limit(1))[0]
+  if (!user) return c.json({ error: 'Akun operator tidak ditemukan' }, 404)
+  await db.update(users).set({ passwordHash: await hashPassword(newPassword) }).where(eq(users.id, user.id))
   return c.json({ ok: true })
 })
 app.post('/api/auth/logout', async (c) => {
@@ -99,6 +120,11 @@ app.post('/api/auth/logout', async (c) => {
 
 app.get('/api/school-lookup', async (c) => {
   const npsn = (c.req.query('npsn') || '').trim()
+  const licenseCode = (c.req.query('licenseCode') || '').trim()
+  if (licenseCode) {
+    const codes = (c.env.LICENSE_CODES || 'RAPOR-DEMO-2026').split(',').map((s:string)=>s.trim()).filter(Boolean)
+    if (!codes.includes(licenseCode)) return c.json({ error: 'Kode lisensi tidak valid' }, 400)
+  }
   if (!npsn) return c.json({ error: 'NPSN wajib' }, 400)
   const db = getDb(c.env.DB)
   const existing = (await db.select().from(schools).where(eq(schools.npsn, npsn)).limit(1))[0]
