@@ -10,9 +10,9 @@
 # See Cargo.toml.orig for the original contents.
 
 [package]
-edition = "2018"
+edition = "2021"
 name = "worker-macros"
-version = "0.5.0"
+version = "0.7.5"
 authors = ["Cloudflare Workers Team <workers@cloudflare.com>"]
 build = false
 autolib = false
@@ -24,7 +24,10 @@ description = "Macros to support the `worker` crate and remove FFI boilerplate /
 readme = false
 license = "Apache-2.0"
 repository = "https://github.com/cloudflare/workers-rs/tree/main/worker-macros"
-resolver = "2"
+
+[features]
+http = []
+queue = []
 
 [lib]
 name = "worker_macros"
@@ -32,7 +35,7 @@ path = "src/lib.rs"
 proc-macro = true
 
 [dependencies.async-trait]
-version = "0.1.74"
+version = "0.1.88"
 
 [dependencies.proc-macro2]
 version = "1.0.60"
@@ -45,18 +48,18 @@ version = "2.0.17"
 features = ["full"]
 
 [dependencies.wasm-bindgen]
-version = "0.2.91"
+version = "0.2.113"
 
 [dependencies.wasm-bindgen-futures]
-version = "0.4.39"
+version = "0.4.63"
 
 [dependencies.wasm-bindgen-macro-support]
-version = "0.2.91"
+version = "0.2.113"
 
 [dependencies.worker-sys]
-version = "0.5.0"
-
-[features]
-http = []
-queue = []
+version = "0.7.5"
+features = [
+    "d1",
+    "queue",
+]
 

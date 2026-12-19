@@ -97,11 +97,16 @@ fn rand_token() -> String {
     hex::encode(b)[..6].to_uppercase()
 }
 fn normalize_license_codes(env: &Env) -> Vec<String> {
-    env.var("LICENSE_CODES").ok().map(|v| v.to_string()).unwrap_or_else(|| "RAPOR-DEMO-2026".to_string())
-        .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    let raw = env.var("LICENSE_CODES").ok().map(|v| v.to_string()).unwrap_or_default();
+    let mut codes: Vec<String> = raw.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if codes.is_empty() { codes.push("RAPOR-DEMO-2026".to_string()); }
+    // always accept built-in demo code
+    if !codes.iter().any(|c| c == "RAPOR-DEMO-2026") { codes.push("RAPOR-DEMO-2026".to_string()); }
+    codes
 }
 async fn read_json(req: &mut Request) -> Result<serde_json::Value> {
-    let v: serde_json::Value = req.json().await.unwrap_or(serde_json::json!({}));
+    let text = req.text().await.unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
     Ok(v)
 }
 
@@ -124,7 +129,7 @@ pub async fn register_admin(mut req: Request, ctx: RouteContext<()>) -> Result<R
     let body = read_json(&mut req).await?;
     let codes = normalize_license_codes(&ctx.env);
     let license_code = body_val(&body, "licenseCode");
-    if !codes.contains(&license_code) { return json_error("Kode lisensi tidak valid", 400); }
+    if !codes.iter().any(|c| c.eq_ignore_ascii_case(&license_code)) { return json_error("Kode lisensi tidak valid", 400); }
     let npsn = body_val(&body, "npsn");
     if npsn.is_empty() { return json_error("NPSN wajib", 400); }
     let d1 = db::db(&ctx.env)?;
@@ -146,16 +151,16 @@ pub async fn register_admin(mut req: Request, ctx: RouteContext<()>) -> Result<R
     let regency = body_val_opt(&body, "regency");
     let nip = body_val_opt(&body, "nip");
     db::run(d1.prepare("INSERT INTO schools (id,name,npsn,email,address,village,district,regency,principal_name,principal_nip,license_code,status,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,NULL,NULL,?9,'active',?10)")
-        .bind(&[school_id.clone().into(), school_name.into(), npsn.clone().into(), school_email.into(), address.into(), village.into(), district.into(), regency.into(), license_code.into(), now.clone().into()])?).await?;
+        .bind(&[js_str(school_id.clone()), js_str(school_name), js_str(npsn.clone()), js_opt(school_email), js_opt(address), js_opt(village), js_opt(district), js_opt(regency), js_str(license_code.clone()), js_str(now.clone())])?).await?;
     let d1 = db::db(&ctx.env)?;
     db::run(d1.prepare("INSERT INTO users (id,school_id,role,name,email,password_hash,nip,created_at) VALUES (?1,?2,'admin',?3,?4,?5,?6,?7)")
-        .bind(&[user_id.clone().into(), school_id.into(), name.into(), email.into(), pass_hash.into(), nip.into(), now.clone().into()])?).await?;
+        .bind(&[js_str(user_id.clone()), js_str(school_id), js_str(name), js_str(email), js_str(pass_hash), js_opt(nip), js_str(now.clone())])?).await?;
     let d1 = db::db(&ctx.env)?;
     let expires = js_sys::Date::new_0();
     let expires_ms = expires.get_time() + 7.0 * 86400000.0;
     let expires_iso = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(expires_ms)).to_iso_string().as_string().unwrap_or(now);
     db::run(d1.prepare("INSERT INTO sessions (id,user_id,class_id,expires_at) VALUES (?1,?2,NULL,?3)")
-        .bind(&[session_id.clone().into(), user_id.into(), expires_iso.into()])?).await?;
+        .bind(&[js_str(session_id.clone()), js_str(user_id), js_str(expires_iso)])?).await?;
     let resp = json_response(&serde_json::json!({"ok": true}), 200)?;
     with_set_cookie(resp, &session_cookie(&session_id, 7 * 86400))
 }
