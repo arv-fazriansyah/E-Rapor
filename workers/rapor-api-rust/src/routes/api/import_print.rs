@@ -91,6 +91,7 @@ pub async fn import_students(mut req: Request, ctx: RouteContext<()>) -> Result<
     }
 
     let mut class_ids: Vec<String> = vec![];
+    let mut rombels: Vec<String> = vec![];
     let mut total = 0i64;
     let mut updated = 0i64;
     let mut moved = 0i64;
@@ -105,6 +106,7 @@ pub async fn import_students(mut req: Request, ctx: RouteContext<()>) -> Result<
             id
         };
         class_ids.push(class_id.clone());
+        rombels.push(rombel.clone());
 
         let d1 = db::db(&ctx.env)?; let existing: Vec<serde_json::Value> = db::all(d1.prepare("SELECT cs.id as class_student_id, cs.student_id, s.nisn, s.nis FROM class_students cs INNER JOIN students s ON s.id=cs.student_id WHERE cs.class_id=?1").bind(&[js_str(class_id.clone())])?).await?;
         let mut by_student_id: std::collections::HashMap<String, serde_json::Value> = std::collections::HashMap::new();
@@ -178,14 +180,17 @@ pub async fn import_students(mut req: Request, ctx: RouteContext<()>) -> Result<
         }
     }
 
+    let imported_count = total + updated;
     json_response(&serde_json::json!({
         "ok": true,
-        "total": total,
+        "imported": imported_count,
+        "created": total,
         "updated": updated,
         "moved": moved,
         "markedMutasi": marked_mutasi,
-        "classes": class_ids.len(),
-        "schoolYear": { "id": school_year_id, "label": sy.get("label").and_then(|v|v.as_str()).unwrap_or("") },
+        "rombels": rombels,
+        "schoolYear": sy.get("label").and_then(|v|v.as_str()).unwrap_or(""),
+        "schoolYearId": school_year_id,
         "semesterId": semester_id
     }), 200)
 }

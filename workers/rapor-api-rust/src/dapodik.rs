@@ -60,11 +60,17 @@ fn pick_opt(row: &std::collections::HashMap<String, String>, keys: &[&str]) -> O
 fn normalize_date(v: &str) -> Option<String> {
     let t = v.trim();
     if t.is_empty() { return None; }
-    // yyyy-mm-dd or yyyy-mm-dd...
-    if t.len() >= 10 {
-        let s = &t[0..10];
-        if s.chars().nth(4) == Some('-') && s.chars().nth(7) == Some('-') {
-            return Some(s.to_string());
+    // find embedded yyyy-mm-dd anywhere (e.g. "Tanggal Unduh: 2023-07-31 10:50:04")
+    let bytes = t.as_bytes();
+    if bytes.len() >= 10 {
+        for i in 0..=bytes.len()-10 {
+            let s = &t[i..i+10];
+            if s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-'
+                && s[0..4].chars().all(|c| c.is_ascii_digit())
+                && s[5..7].chars().all(|c| c.is_ascii_digit())
+                && s[8..10].chars().all(|c| c.is_ascii_digit()) {
+                return Some(s.to_string());
+            }
         }
     }
     // dd/mm/yyyy or dd-mm-yyyy

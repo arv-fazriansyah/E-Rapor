@@ -61,7 +61,13 @@ pub async fn list_school_years(req: Request, ctx: RouteContext<()>) -> Result<Re
             sems = db::all(d1.prepare(&sql).bind(&binds)?).await?;
         }
     }
-    json_response(&serde_json::json!({"years": years, "semesters": sems}), 200)
+    let sems_out: Vec<serde_json::Value> = sems.into_iter().map(|s| serde_json::json!({
+        "id": s.get("id").and_then(|v|v.as_str()).unwrap_or(""),
+        "schoolYearId": s.get("school_year_id").and_then(|v|v.as_str()).unwrap_or(""),
+        "name": s.get("name").and_then(|v|v.as_str()).unwrap_or(""),
+        "reportDate": s.get("report_date").and_then(|v|v.as_str())
+    })).collect();
+    json_response(&serde_json::json!({"years": years, "semesters": sems_out}), 200)
 }
 
 async fn batch_delete(d1: &worker::d1::D1Database, table: &str, col: &str, ids: &[String]) -> Result<()> {
