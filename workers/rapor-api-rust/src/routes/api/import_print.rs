@@ -100,7 +100,7 @@ pub async fn import_students(mut req: Request, ctx: RouteContext<()>) -> Result<
         let d1 = db::db(&ctx.env)?; let mut cls: Option<serde_json::Value> = db::first(d1.prepare("SELECT * FROM classes WHERE school_id=?1 AND school_year_id=?2 AND rombel=?3").bind(&[js_str(user.school_id.clone()), js_str(school_year_id.clone()), js_str(rombel.clone())])?).await?;
         let class_id = if let Some(c) = &cls { c.get("id").and_then(|v|v.as_str()).unwrap_or("").to_string() } else {
             let id = new_id(); let phase = phase_of(&grade_level).to_string(); let token = rand_token();
-            let d1 = db::db(&ctx.env)?; db::run(d1.prepare("INSERT INTO classes (id,school_id,school_year_id,rombel,grade_level,phase,homeroom_user_id,token) VALUES (?1,?2,?3,?4,?5,?6,NULL,?7)").bind(&[js_str(id.clone()), js_str(user.school_id.clone()), js_str(school_year_id.clone()), js_str(rombel.clone()), js_str(grade_level.clone()), js_str(phase), js_str(token)])?).await?;
+            let d1 = db::db(&ctx.env)?; db::run(d1.prepare("INSERT INTO classes (id,school_id,school_year_id,rombel,grade_level,phase,token) VALUES (?1,?2,?3,?4,?5,?6,?7)").bind(&[js_str(id.clone()), js_str(user.school_id.clone()), js_str(school_year_id.clone()), js_str(rombel.clone()), js_str(grade_level.clone()), js_str(phase), js_str(token)])?).await?;
             let d1 = db::db(&ctx.env)?; cls = db::first(d1.prepare("SELECT * FROM classes WHERE id=?1").bind(&[js_str(id.clone())])?).await?;
             id
         };
@@ -128,14 +128,14 @@ pub async fn import_students(mut req: Request, ctx: RouteContext<()>) -> Result<
             }
             let student_id = if let Some(es) = &existing_student {
                 let sid = es.get("id").and_then(|v|v.as_str()).unwrap_or("").to_string();
-                let d1=db::db(&ctx.env)?; db::run(d1.prepare("UPDATE students SET nisn=?1, nis=?2, name=?3, gender=?4, birth_place=?5, birth_date=?6, religion=?7, grade_level=?8, rombel=?9, parent_name=?10, father_name=?11, mother_name=?12, address=?13, status_in_dapodik=?14 WHERE id=?15").bind(&[
-                    js_opt(st.nisn.clone()), js_opt(if st_nis.is_empty(){None}else{Some(st_nis.clone())}), js_str(st.name.clone()), js_opt(st.gender.clone()), js_opt(st.birth_place.clone()), js_opt(st.birth_date.clone()), js_opt(st.religion.clone()), js_str(grade_level.clone()), js_str(rombel.clone()), js_opt(st.parent_name.clone()), js_opt(st.father_name.clone()), js_opt(st.mother_name.clone()), js_opt(st.address.clone()), js_opt(st.status_raw.clone()), js_str(sid.clone())
+                let d1=db::db(&ctx.env)?; db::run(d1.prepare("UPDATE students SET nisn=?1, nis=?2, name=?3, gender=?4, birth_place=?5, birth_date=?6, religion=?7, rombel_source=?8, father_name=?9, mother_name=?10, address=?11 WHERE id=?12").bind(&[
+                    js_opt(st.nisn.clone()), js_opt(if st_nis.is_empty(){None}else{Some(st_nis.clone())}), js_str(st.name.clone()), js_opt(st.gender.clone()), js_opt(st.birth_place.clone()), js_opt(st.birth_date.clone()), js_opt(st.religion.clone()), js_str(rombel.clone()), js_opt(st.father_name.clone()), js_opt(st.mother_name.clone()), js_opt(st.address.clone()), js_str(sid.clone())
                 ])?).await?;
                 updated += 1; sid
             } else {
                 let sid = new_id();
-                let d1=db::db(&ctx.env)?; db::run(d1.prepare("INSERT INTO students (id,school_id,school_year_id,nisn,nis,name,gender,birth_place,birth_date,religion,grade_level,rombel,parent_name,father_name,mother_name,address,status_in_dapodik) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)").bind(&[
-                    js_str(sid.clone()), js_str(user.school_id.clone()), js_str(school_year_id.clone()), js_opt(st.nisn.clone()), js_opt(if st_nis.is_empty(){None}else{Some(st_nis.clone())}), js_str(st.name.clone()), js_opt(st.gender.clone()), js_opt(st.birth_place.clone()), js_opt(st.birth_date.clone()), js_opt(st.religion.clone()), js_str(grade_level.clone()), js_str(rombel.clone()), js_opt(st.parent_name.clone()), js_opt(st.father_name.clone()), js_opt(st.mother_name.clone()), js_opt(st.address.clone()), js_opt(st.status_raw.clone())
+                let d1=db::db(&ctx.env)?; db::run(d1.prepare("INSERT INTO students (id,school_id,school_year_id,nisn,nis,name,gender,birth_place,birth_date,religion,rombel_source,father_name,mother_name,address) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)").bind(&[
+                    js_str(sid.clone()), js_str(user.school_id.clone()), js_str(school_year_id.clone()), js_opt(st.nisn.clone()), js_opt(if st_nis.is_empty(){None}else{Some(st_nis.clone())}), js_str(st.name.clone()), js_opt(st.gender.clone()), js_opt(st.birth_place.clone()), js_opt(st.birth_date.clone()), js_opt(st.religion.clone()), js_str(rombel.clone()), js_opt(st.father_name.clone()), js_opt(st.mother_name.clone()), js_opt(st.address.clone())
                 ])?).await?;
                 total += 1; sid
             };
